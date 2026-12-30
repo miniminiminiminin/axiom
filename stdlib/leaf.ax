@@ -1,0 +1,279 @@
+// How a leaf grows: outline, veins, weight, gutter and the waves of its margin. Millimetres, y up. Take the laws in with `use leaf`.
+module leaf
+use ways
+
+// Every lamina is a sheet: u .. 1 across, v from base to tip. `s` = 1-2u is 1 on the side of `across`, 0 on the midrib, -1 on the other margin.
+// Laid out with `along` x `across`, the face that sheet turns outward is the upper one.
+
+// VEINS. A lateral lies where this is a whole number: t along the midrib, e from midrib to margin, side below 0 where u<.5.
+// Materials draw the same law, so lobes, teeth, waves and bulges here sit on the veins that are seen.
+// A lateral that would have to set out behind the stalk sets out from its end instead: so the first ones leave it as a fan, and in a lobe behind the stalk each runs back from there.
+func phase(t,e,side,pairs,crowd_k,lean,arc,alternate float) float {
+    foot_ := t*(1+crowd_k*(t-1))
+    climb := lean*(1-0.5*t)*(e+arc*e*e)/(1+arc)
+    fan := lean*(foot_/max(climb,0.00001)-1)
+    return pairs*select(foot_<climb,fan,foot_-climb)+select(side<0,0.5*alternate,0)
+}
+// 0 on a lateral, 1 half way to the next.
+func between_veins(ph float) float { return 2*abs(fract(ph+0.5)-0.5) }
+
+// OUTLINE. Half the width along the midrib, 1 where it is widest. `foot` is what is left of it at the very base, `base` and `tip` how pointed
+// each end is: .5 blunt, 1 round, 2 pointed, 3 drawn out.
+func outlined(v,widest,foot,base,tip float) float {
+    q := saturate(v/widest)
+    low := foot+(1-foot)*pow(max(q*(2-q),0.00001),0.5*base)
+    m := 1-widest
+    far := pow(max((1-v)/m,0.00001),tip*m)*pow(max(v/widest,0.00001),tip*widest)
+    return select(v<widest,low,far)
+}
+// How far lobes hang behind the stalk, as a part of the length. The row v=0 is the edge of the sinus and ends at the tip of the lobe.
+func lobe_back(v,e,back float) float {
+    near := max(0,1-v/0.62)
+    return -back*near*near*sin(1.570796*e)
+}
+// With lobes a row leaves the stalk nearly along the midrib and spreads only behind it.
+func lobe_wide(v,e,back float) float {
+    near := max(0,1-v/0.62)
+    return pow(max(e,0.00001),1+1.9*back*near*near)
+}
+
+// WEIGHT. A blade is a beam that holds up what lies beyond. The moment goes with the cosine of its heading, so it can hang but never curl under.
+// `b` is the heading at the base (`steep` of its sine), the load over the stiffness, how much of the bending is left to the thin end (0..1), and a
+// bend just before the end, as below a hanging blade. `veer` turns it aside, towards the light.
+func steep(sine float) float {
+    s := clamp(sine,-0.9995,0.9995)
+    return 0.5*log((1+s)/(1-s))
+}
+func way(s float,b vec4,veer float) vec3 {
+    s2 := s*s
+    s4 := s2*s2
+    x := clamp(b.x-b.y*s*(1-b.z+b.z*s)-b.w*s4*s2,-9,9)
+    up := exp(x)
+    down := 1/up
+    out := 2/(up+down)
+    a := veer*s2
+    return vec3(out*cos(a),(up-down)/(up+down),out*sin(a))
+}
+func aside(s,veer float) vec3 { return vec3(-sin(veer*s*s),0,cos(veer*s*s)) }
+// The way from a to b along such a blade of length 1 (Gauss and Legendre, eight places).
+func carried(a,b float,w vec4,veer float) vec3 {
+    m := 0.5*(a+b)
+    h := 0.5*(b-a)
+    return h*(0.3626838*(way(m-0.1834346*h,w,veer)+way(m+0.1834346*h,w,veer))
+        +0.3137066*(way(m-0.5255324*h,w,veer)+way(m+0.5255324*h,w,veer))
+        +0.2223810*(way(m-0.7966665*h,w,veer)+way(m+0.7966665*h,w,veer))
+        +0.1012285*(way(m-0.9602899*h,w,veer)+way(m+0.9602899*h,w,veer)))
+}
+
+// GUTTER. How a row stands across: x aside and y up for half a width of 1. It leaves the midrib at the angle `fold`, `curl` is how much steeper it
+// is at the margin (below 0 the margin turns down), `roll` winds the whole blade as in the bud. One half winds tighter, so it lies inside the other.
+func crease(q,fold,curl,roll float) float {
+    return select(q<0,-1,1)*(fold+curl*abs(q))+roll*q*(1+0.3*q)
+}
+func bent(q,fold,curl,roll float) vec2 {
+    a := crease(q,fold,curl,roll)
+    return vec2(cos(a),sin(a))
+}
+func section(s,fold,curl,roll float) vec2 {
+    m := 0.5*s
+    return m*(0.4679139*(bent(m*0.7613808,fold,curl,roll)+bent(m*1.2386192,fold,curl,roll))
+        +0.3607616*(bent(m*0.3387906,fold,curl,roll)+bent(m*1.6612094,fold,curl,roll))
+        +0.1713245*(bent(m*0.0675305,fold,curl,roll)+bent(m*1.9324695,fold,curl,roll)))
+}
+// Lay x aside and h above on a blade that heads `along`, turned about it by `twist`.
+func laid_on(along,across vec3,x,h,twist float) vec3 {
+    n := cross(across,along)
+    c := cos(twist)
+    s := sin(twist)
+    return across*(x*c-h*s)+n*(x*s+h*c)
+}
+
+// MARGIN. The edge grows on when the middle has stopped, and what is too long for its place waves. The first waves take two veins, on them lie
+// finer ones that stay at the rim. `amount` is the slope of the edge, so wide veins make wide waves; `pitch` is mm from vein to vein.
+func ruffled(ph,e,amount,pitch float) float {
+    rim := e*e*e
+    return amount*pitch*0.318*rim*(sin(3.14159*ph)+0.36*rim*sin(8.7*ph+1.3))
+}
+// The next vein but one never repeats the last: the wave drifts against the veins by the half of a leaf it lies on.
+func ruffle_phase(ph,side,own float) float { return ph*0.93+select(side<0,0.7,0)+2*own }
+
+// A stalk or midrib of radius r round a line. `up` is the upper side of the leaf there; `groove` 0..1 lets that side in.
+func rod(at,along,up vec3,r,groove,u float) vec3 {
+    side := normalize(cross(up,along))
+    over := cross(along,side)
+    a := -6.2831853*u
+    top := max(0,sin(a))
+    return at+(side*cos(a)+over*sin(a)*(1-0.5*groove*top*top*top))*r
+}
+
+// SPECIMENS. One leaf to look at from near: ax leaf.single
+dial long = 96 in 10..700 // mm from stalk to tip
+dial wide = 46 in 1..500 // mm from margin to margin
+dial outline = 0.4 in 0..1 // 0 a lance, .4 an egg, 1 a heart with lobes behind the stalk
+dial fold = 0.3 in 0..1.4 // the gutter at the base, radians a side
+dial droop = 0.9 in 0..4 // weight over stiffness
+dial ruffle = 0.3 in 0..1.5 // slope of the waves at the margin
+dial pairs = 8 in 2..24 // laterals a side
+dial lean_ = 0.16 in 0..0.6 // how far a lateral runs forward
+dial teeth = 0 in 0..0.3 // depth of a tooth at the end of every lateral
+dial stalk_ = 22 in 0..400 // mm of petiole
+dial lift = 0.35 in -1..1 // sine of the heading at the base
+func one_bend() vec4 { return vec4(steep(lift),droop,0.35,0) }
+func one_stalk(v float) vec3 { return stalk_*carried(1,v,vec4(steep(min(0.94,lift+0.35)),steep(min(0.94,lift+0.35))-steep(lift),0.5,0),0) }
+func one_tube(u,v float) vec3 {
+    w := vec4(steep(min(0.94,lift+0.35)),steep(min(0.94,lift+0.35))-steep(lift),0.5,0)
+    r := (0.012*long+0.35)*(1+0.5*exp(-9*v))
+    along := way(v,w,0)
+    n := cross(vec3(0,0,1),along)
+    return rod(one_stalk(v)-n*r*0.95,along,n,r,0.5,u)
+}
+func one_rib(u,v float) vec3 {
+    b := one_bend
+    t := v*0.94
+    r := (0.012*long+0.35)*pow(1-0.985*v,0.8)
+    along := way(t,b,0)
+    n := cross(vec3(0,0,1),along)
+    return rod(long*carried(0,t,b,0)-n*r*0.95,along,n,r,0,u)
+}
+func one_blade(u,v float) vec3 {
+    s := 1-2*u
+    e := abs(s)
+    b := one_bend
+    back := 0.33*smoothstep(0.55,1,outline)
+    ph := phase(v,e,2*u-1,pairs,0.2,lean_,0.4,0.6)
+    edge := phase(v,1,2*u-1,pairs,0.2,lean_,0.4,0.6)
+    w := outlined(v,mix(0.44,0.25,outline),0.42*smoothstep(0.5,0.95,outline),mix(1.7,1.3,outline),mix(1.9,2.4,outline))
+    x := 0.5*wide*(0.005+w)*(1-teeth*(1-fract(edge-0.04))*smoothstep(0,0.1,w))*(1+0.05*s)
+    q := section(s,fold*(1-0.75*v),-0.5*fold*(1-v),0)
+    a := select(s<0,-1,1)*lobe_wide(v,e,back)/max(e,0.00001)
+    h := x*q.y+ruffled(ruffle_phase(ph,2*u-1,0),e,ruffle*smoothstep(0,0.12,v)*(1-smoothstep(0.78,1,v)),long/pairs)*min(1,2.5*w)
+    y := long*lobe_back(v,e,back)+0.22*x*e*e*(1-smoothstep(0,0.2,back)*(1-v))
+    along := way(v,b,0)
+    return long*carried(0,v,b,0)+along*y+laid_on(along,aside(v,0),x*q.x*abs(a),h,0.16*(v-0.3)*droop)
+}
+mesh stalks = sheet(one_tube,8,8,round)
+mesh ribs = sheet(one_rib,8,32,round)
+mesh lamina = sheet(one_blade,24,64)
+mesh single = join(stalks,ribs,lamina)
+
+// A shoot with its leaves by turns, each brought round to the light: ax leaf.sprig. `leathery` 1 is an evergreen, 0 thin and toothed.
+dial leathery = 1 in 0..1
+dial leaves = 9 in 5..13
+dial shoot = 210 in 60..600 // mm of twig
+dial leafmm = 78 in 20..260
+func twig_way(t float) vec3 { return way(t,vec4(0.42,0.62-0.2*leathery,0.4,0),0.35) }
+func twig_at(t float) vec3 { return shoot*carried(0,t,vec4(0.42,0.62-0.2*leathery,0.4,0),0.35) }
+func twig_tube(u,v float) vec3 {
+    // Straight from node to node and turned a little at each.
+    zig := (1-0.6*leathery)*2.6*(2*abs(fract(0.5*(v*leaves+0.4))-0.5)-0.5)*4*v*(1-v)
+    along := twig_way(v)
+    side := aside(v,0.35)
+    knee := exp(-90*pow(fract(v*leaves+0.1)-0.5,2))
+    return rod(twig_at(v)+side*zig,along,cross(side,along),(2.5-1.5*v)*(1+0.22*knee),0,u)
+}
+func rank_(k float) float { return (k+0.7)/leaves }
+// 0 a leaf that hangs over the light of those below, 1 the last of the shoot.
+func sprig_len(k float) float {
+    t := rank_(k)
+    return leafmm*(0.66+0.5*sin(3.14159*min(1,0.12+0.86*t)))*(1-0.34*smoothstep(0.78,1,t))
+}
+// Leaves start on every side of the twig, and their stalks turn them all to the same sky.
+func sprig_dir(k float) vec3 {
+    t := rank_(k)
+    a := select(mod(k,2)<1,1,-1)*(1.02-0.55*smoothstep(0.7,1,t))
+    along := twig_way(t)
+    side := aside(t,0.35)
+    n := cross(side,along)
+    round_ := 2.39996*k
+    out := along*cos(a)+side*sin(a)+n*(0.24+0.3*sin(round_)+0.35*leathery*t)
+    return normalize(out)
+}
+func sprig_bend(k float) vec4 {
+    t := rank_(k)
+    young := smoothstep(0.75,1,t)
+    // Heavy cuticle holds an evergreen leaf up; a thin one gives way, a new one hangs until it has set.
+    return vec4(steep(sprig_dir(k).y),mix(1.15,0.42,leathery)*(sprig_len(k)/78)+0.7*young*(1-leathery),0.3,0)
+}
+func sprig_heading(k float) vec3 {
+    d := sprig_dir(k)
+    return normalize(vec3(d.x,0,d.z))
+}
+func onto(k float,p vec3) vec3 {
+    d := sprig_heading(k)
+    return d*p.x+vec3(0,p.y,0)+vec3(-d.z,0,d.x)*p.z
+}
+func stem_part() float { return mix(0.17,0.10,leathery) }
+// Stalk and midrib are one line: the blade begins at `stem_part`.
+func sprig_line(k,t float) vec3 { return twig_at(rank_(k))+onto(k,sprig_len(k)*carried(0,t,sprig_bend(k),0)) }
+func sprig_rib(k,u,v float) vec3 {
+    b := sprig_bend(k)
+    f := stem_part
+    t := v*(f+(1-f)*0.93)
+    along := way(t,b,0)
+    n := cross(vec3(0,0,1),along)
+    under := smoothstep(0.7*f,1.1*f,t)
+    r := (0.45+0.0095*sprig_len(k))*mix(0.8,1.15,leathery)*pow(1-0.985*v,0.75)*(1+0.6*exp(-30*v))*(1-0.5*under)
+    return twig_at(rank_(k))+onto(k,sprig_len(k)*carried(0,t,b,0)+rod(-n*r*(0.95*under),along,n,r,0.6*(1-under),u))
+}
+func sprig_blade(k,u,v float) vec3 {
+    s := 1-2*u
+    e := abs(s)
+    f := stem_part
+    t := f+(1-f)*v
+    b := sprig_bend(k)
+    young := smoothstep(0.75,1,rank_(k))
+    n := mix(7,9,leathery)
+    lean__ := mix(0.10,0.2,leathery)
+    bow_ := mix(0.1,0.6,leathery)
+    ph := phase(v,e,2*u-1,n,0,lean__,bow_,1)
+    edge := phase(v,1,2*u-1,n,0,lean__,bow_,1)
+    w := outlined(v,mix(0.36,0.5,leathery),0,mix(1.1,1.6,leathery),mix(1.75,1.25,leathery))
+    tooth := (1-leathery)*0.13*(1-fract(edge-0.04))*smoothstep(0.05,0.3,w)
+    l := sprig_len(k)
+    // An evergreen holds an open gutter with the rim turned under. A thin leaf opens from the pleats it had in the bud.
+    fold := mix(0.16,0.34,leathery)*(1-0.6*v)+0.75*young
+    x := l*(1-f)*mix(0.27,0.205,leathery)*(0.006+w)*(1-tooth)*(1+0.045*s)
+    q := section(s,fold,mix(-0.12,-0.42,leathery)+0.3*young,0)
+    pleat := (1-leathery)*(0.03+0.05*young)*x*e*(1-e*0.4)*between_veins(ph)
+    h := x*q.y+pleat+ruffled(ruffle_phase(ph,2*u-1,hash(k,3)),e,mix(0.34,0.07,leathery)*smoothstep(0,0.15,v)*(1-smoothstep(0.8,1,v)),l/n)
+    along := way(t,b,0)
+    y := mix(0.42,0.12,leathery)*x*e*e
+    turn := 0.22*sin(2.39996*k)*v+0.12*(hash(k,9)-0.5)
+    return twig_at(rank_(k))+onto(k,l*carried(0,t,b,0)+along*y+laid_on(along,vec3(0,0,1),x*q.x,h,turn))
+}
+mesh twigs = sheet(twig_tube,8,40,round)
+mesh stems = sheet(sprig_rib,6,18,round,each leaves)
+mesh blades = sheet(sprig_blade,12,28,each leaves)
+mesh sprig = join(twigs,stems,blades)
+
+// An ivy leaf on its bent stalk, five lobes on the five veins that leave its foot (36 degrees apart, as `tissue palmate pairs 5` draws them): ax leaf.ivy
+dial ivymm = 56 in 15..160 // mm from stalk to tip
+dial cut_ = 0.6 in 0..1 // how deep it is lobed: 1 in shade, 0 as leaves of flowering shoots have none
+func ivy_lobe(v,at_,wide_,high_ float) float { return high_*exp(-pow(abs((v-at_)/wide_),1.7)) }
+func ivy_half(v float) float {
+    // Two lobes behind, two at the shoulders, and the long one in the middle.
+    middle_ := 0.40*pow(max(1-v,0),0.82)*smoothstep(-0.02,0.16,v)
+    lobes_ := ivy_lobe(v,0.40,0.135,0.27)+ivy_lobe(v,0.12,0.10,0.18)
+    return 0.004+middle_*(1-0.34*cut_*exp(-pow((v-0.58)/0.13,2)))+lobes_*(0.45+0.55*cut_)
+}
+func ivy_blade(u,v float) vec3 {
+    s := 1-2*u
+    e := abs(s)
+    x := ivymm*ivy_half(v)*s
+    // Its lobes point forward, the last pair back past the stalk.
+    y := ivymm*(v+0.17*e*e*smoothstep(0.18,0.42,v)*(1-v)-0.20*e*e*(1-smoothstep(0,0.22,v)))
+    d := abs(x)/ivymm
+    // A saddle: the lobes hang, the middle keeps up, and each half is a shallow trough between two veins.
+    h := ivymm*(0.10*d-0.34*d*d-0.16*v*v+0.012*sin(17*v+5*e)*e)
+    return vec3(y,h,x)
+}
+func ivy_stalk(u,v float) vec3 {
+    a := -6.2831853*u
+    r := 0.0105*ivymm*(1.2-0.35*v)
+    t := 1-v
+    p := vec3(-0.42*ivymm*t,-0.30*ivymm*t*t-r,0.05*ivymm*sin(3*t))
+    return p+r*vec3(0.35*sin(a),sin(a),cos(a))
+}
+mesh ivy_blades = sheet(ivy_blade,16,44)
+mesh ivy_stalks = sheet(ivy_stalk,6,10,round)
+mesh ivy = join(ivy_stalks,ivy_blades)

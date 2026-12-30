@@ -1,0 +1,113 @@
+// Words a search builds a surface from (law/README.md): ways to move a place, patterns of a place, curves of a signal, ways to put signals together. All of them can be called by hand too.
+// A line `//~` right above a function names the numbers a search may turn and how far. What it does not name is a signal. A function without such a line is not offered.
+// Places are in mm: x across the sheet, y along it, z only picks another piece of the same kind. Signals lie about 0 to 1.
+module patterns
+use noise
+
+// ---- a place to a place ----
+
+// Turned in the sheet.
+//~ turn in 0..3.1416
+func swung(p vec3, turn float) vec3 { return vec3(cos(turn)*p.x + sin(turn)*p.y, cos(turn)*p.y - sin(turn)*p.x, p.z) }
+// Drawn out along the sheet: grain, fibre, bark on a trunk that grew thicker.
+//~ by in 0.12..8 log
+func drawn(p vec3, by float) vec3 { return vec3(p.x, p.y/by, p.z) }
+// Pushed about by something softer and wider.
+//~ wide in 2..400 log, much in 0..0.8
+func bent(p vec3, wide, much float) vec3 {
+    q := p/wide
+    return p + vec3(noise(q + 3.7), noise(q + 19.3), 0)*(wide*much)
+}
+// Every square of the sheet its own place to start from, turned as it falls.
+//~ wide in 8..600 log
+func strewn(p vec3, wide float) vec3 {
+    i := floor(p.x/wide)
+    j := floor(p.y/wide)
+    a := 6.2831853*hash(hash(i, j), p.z)
+    x := p.x - (i + 0.5)*wide
+    y := p.y - (j + 0.5)*wide
+    return vec3(cos(a)*x + sin(a)*y, cos(a)*y - sin(a)*x, p.z)
+}
+// To the end of a stalk, where it forks: both sides are one, leant over and smaller. Again and again it is a frond.
+//~ reach in 2..300 log, lean in 0.1..1.3, less in 1.15..2.2
+func forked(p vec3, reach, lean, less float) vec3 {
+    x := abs(p.x)
+    y := p.y - reach
+    return vec3((cos(lean)*x - sin(lean)*y)*less, (sin(lean)*x + cos(lean)*y)*less, p.z)
+}
+
+// ---- a pattern of a place ----
+
+// Soft unevenness.
+//~ wide in 0.3..300 log
+func lumps(p vec3, wide float) float { return 0.5 + 0.5*noise(p/wide) }
+// 1 along winding lines, falling off to both sides: folds and wrinkles.
+//~ wide in 0.3..300 log
+func creases(p vec3, wide float) float { return 1 - abs(noise(p/wide)) }
+// 1 on plates, 0 in the cracks where they meet.
+//~ wide in 0.5..300 log, edge in 0.03..0.7
+func plates(p vec3, wide, edge float) float {
+    c := cells(p/wide)
+    return smoothstep(0, edge, c.y - c.x)
+}
+// 0 at the middle of scattered pits: pores.
+//~ wide in 0.3..100 log, size in 0.1..0.7
+func pits(p vec3, wide, size float) float {
+    c := cells(p/wide)
+    return smoothstep(0, size, c.x)
+}
+// One number for each patch.
+//~ wide in 0.5..300 log
+func patches(p vec3, wide float) float {
+    c := cells(p/wide)
+    return c.z
+}
+// Round ribs or cords across the sheet.
+//~ wide in 0.2..100 log, sharp in 0.3..4 log
+func ribs(p vec3, wide, sharp float) float { return pow(0.5 + 0.5*cos(6.2831853*p.x/wide), sharp) }
+// Threads over and under each other, `wide` from one to the next. A thread passes over as many as `over` says, the next one a step later: 1 is plain cloth, 2 and 3 are twills.
+//~ wide in 0.1..20 log, over in 0.6..3.4
+func woven(p vec3, wide, over float) float {
+    k := max(floor(over + 0.5), 1)
+    u := p.x/wide
+    v := p.y/wide
+    a := 2*fract(u) - 1
+    b := 2*fract(v) - 1
+    up := sqrt(max(1 - a*a, 0))*(0.5 + 0.5*sin(3.1415927*(v + floor(u))/k))
+    side := sqrt(max(1 - b*b, 0))*(0.5 - 0.5*sin(3.1415927*(u + floor(v))/k))
+    return max(up, side)
+}
+// 1 on a stalk that stands on its place and is `reach` high.
+//~ reach in 2..300 log, thick in 0.3..60 log
+func stalk(p vec3, reach, thick float) float {
+    y := p.y - clamp(p.y, 0, reach)
+    return exp(0 - (p.x*p.x + y*y)/(thick*thick))
+}
+
+// ---- signals to a signal ----
+
+// From 0 to 1 about a level.
+//~ at in 0..1, soft in 0.03..0.6
+func cut(v, at, soft float) float { return smoothstep(at - soft, at + soft, v) }
+//~ by in 0.3..4 log
+func bowed(v, by float) float { return pow(saturate(v), by) }
+// What stood highest is rubbed flat.
+//~ level in 0.25..1
+func worn(v, level float) float { return min(v, level)/level }
+// What lay lowest is filled.
+//~ level in 0..0.75
+func filled(v, level float) float { return max(v, level) }
+//~
+func turned(v float) float { return 1 - v }
+//~ much in 0.05..0.95
+func mixed(a, b, much float) float { return mix(a, b, much) }
+// The deeper of two marks is what is left, as with blows.
+//~
+func lowest(a, b float) float { return min(a, b) }
+//~
+func highest(a, b float) float { return max(a, b) }
+// The second only where the first is.
+//~
+func within(a, b float) float { return a*b }
+//~
+func chosen(a, b, mask float) float { return mix(a, b, saturate(mask)) }

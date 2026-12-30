@@ -1,0 +1,36 @@
+// Space itself turned, folded and drawn out before a shape is asked in it. What moves it whole keeps every distance; what draws it out makes a formula rise so many times
+// faster, and `eased` takes that back. Take it in with `use bends`.
+module bends
+use ways
+
+// The other side is this one's mirror: a shape has to keep to x > 0, or it is cut there.
+func twin(p vec3) vec3 { return vec3(abs(p.x), p.y, p.z) }
+func fourfold(p vec3) vec3 { return vec3(abs(p.x), p.y, abs(p.z)) }
+// So many times and no more, every `pitch` mm, `n` to each side of the middle. What stands in one cell must keep off its sides by as much as it is wide of its middle.
+func rows(p, pitch, n vec3) vec3 { return p - pitch*clamp(floor(p/pitch + 0.5), 0 - n, n) }
+// Which of them a place belongs to.
+func which(p, pitch, n vec3) vec3 { return clamp(floor(p/pitch + 0.5), 0 - n, n) }
+// n times round the upright axis, each the mirror of the next, so nothing leaps from one to another. The first looks along x.
+func petalled(p vec3, n float) vec3 {
+    part := 3.14159265/n
+    a := abs(atan2(p.z, p.x))
+    b := a - 2*part*floor(a/(2*part) + 0.5)
+    r := length(p.xz)
+    return vec3(r*cos(b), p.y, r*abs(sin(b)))
+}
+// Wrung about the upright axis, `turn` in radians a mm.
+func wrung(p vec3, turn float) vec3 { return spinY(p, turn*p.y) }
+// How much faster a shape `wide` from its axis rises by that.
+func wringing(turn, wide float) float { return sqrt(1 + turn*turn*wide*wide*0.25) + abs(turn)*wide*0.5 }
+// The upright axis bowed into a circle of radius r that leans towards x; y runs along it.
+func arched(p vec3, r float) vec3 {
+    a := atan2(p.y, r - p.x)
+    return vec3(r - length(vec2(r - p.x, p.y)), a*r, p.z)
+}
+// Narrower towards the top: `slim` at y = `tall` and whole at 0.
+func tapered(p vec3, slim, tall float) vec3 {
+    k := mix(1, slim, saturate(p.y/tall))
+    return vec3(p.x/k, p.y, p.z/k)
+}
+// A distance told in space that was drawn out so many times.
+func eased(d, stretch float) float { return d/stretch }

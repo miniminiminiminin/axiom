@@ -1,0 +1,21 @@
+// Distance from a tapering surface in mm, its spatial gradient and its response to changes of the two end radii.
+module derivatives
+dial radii = 15,15 in 1..80
+dial span = 100 in 1..1000
+
+func surface(p vec3) float {
+    return length(p.xz) - mix(radii.x, radii.y, p.y/span)
+}
+
+derive slope = grad(surface, p)
+derive response = grad(surface, dial.radii)
+
+func distanceGradient(p vec3) vec4 {
+    return vec4(surface(p), slope(p))
+}
+
+func normal(p vec3) vec3 {
+    g := slope(p)
+    if slope_ok(p) && dot(g,g) > 0 { return normalize(g) }
+    return vec3(0)
+}

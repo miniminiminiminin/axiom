@@ -1,0 +1,57 @@
+// Light through the plates of a leaf: PROSPECT-D (Feret et al. 2017, doi 10.1016/j.rse.2017.03.004) at 5 colours in place of 61 wavelengths.
+// Over 3200 leaves, green, yellow, red, brown and pale, linear colour is off by 0.0003 on average and 0.0045 at worst.
+module plate
+
+// held: chlorophyll, carotenoid, anthocyanin (micrograms on a square centimetre), brown 0..1.
+// inside: plates (1 compact, 1.5 a common leaf, 3 dry or very airy), dry matter g/cm2, water cm, spongy: how much paler the lower face is,
+// fitted to measured leaves: nettle and beech 0.3, birch and maple 0.4, rowan 0.5, ivy 0.95, a blade alike on both sides 0.
+// Water takes less than 0.0003 of visible light in any leaf: it shows through the plates and the surface, not here.
+
+// What one colour meets. swallowed: absorption of the whole leaf; face: what a cell wall lets in from every side, what it turns back from within,
+// what the upper cuticle lets in, what the airy lower half sends back.
+func thinned(k float) float { // 2 E3(k), what a slab lets through of light from every side; off by 0.00008 at most
+    return exp(-k)*(1 + k*(7.243482 + 4.315756*k))/(1 + k*(8.220192 + k*(9.687215 + 2.157878*k)))
+}
+// x: sent back above, y: sent back below, z: sent through, of light that falls on the leaf. One plate, then the other plates - 1 beneath it (Stokes 1862).
+func crossed(swallowed, plates float, face vec4) vec4 {
+    more := clamp(plates, 1, 8) - 1
+    k := max(swallowed/(more + 1), 0.0001)
+    tau := thinned(k)
+    m := face.y*tau
+    y := (tau - m)/(1 - m*m)
+    x := m*y
+    r := 1 - face.x + face.x*x
+    t := face.x*y
+    c := 1 + r*r - t*t
+    d := sqrt(max((1 + r + t)*(1 + r - t)*(1 - r + t)*face.x*(1 - tau)/(1 - m), 0.00000001))
+    p := pow(max(2*t/(1 - r*r + t*t + d), 0.000001), more)
+    q := p*p
+    low := 1/max(d*(1 + q) + c*(1 - q), 0.000001)
+    turned := 2*r*(1 - q)*low
+    g := y/(1 - turned*r)
+    up := x + g*turned*t
+    on_ := g*2*p*d*low
+    // the airy lower half: it lets 1 - face.w by and sends back what is left of face.w after the pigment beside it
+    airy := face.w*exp(-0.065*swallowed)
+    s := 1/(1 - airy*up)
+    return face.z*vec4(up + on_*on_*airy*s, airy + (1 - face.w)*(1 - face.w)*up*s, on_*(1 - face.w)*s, 0)
+}
+func band0(held, inside vec4) vec4 { return crossed(dot(held, vec4(0.055111, 0.15844, 0.050288, 0.47041)) + 8.9843*inside.y, inside.x, vec4(0.90915, 0.59252, 0.95924, 0.25*clamp(inside.w, 0, 3))) }
+func band1(held, inside vec4) vec4 { return crossed(dot(held, vec4(0.0083395, 0.077978, 0.06806, 0.40869)) + 0.54825*inside.y, inside.x, vec4(0.90979, 0.58984, 0.95981, 0.25*clamp(inside.w, 0, 3))) }
+func band2(held, inside vec4) vec4 { return crossed(dot(held, vec4(0.006243, 0.014877, 0.078947, 0.36093)) + 2.6902*inside.y, inside.x, vec4(0.91135, 0.58325, 0.96116, 0.25*clamp(inside.w, 0, 3))) }
+func band3(held, inside vec4) vec4 { return crossed(dot(held, vec4(0.015698, 0, 0.037275, 0.31041)) + 2.2536*inside.y, inside.x, vec4(0.91381, 0.57261, 0.96327, 0.25*clamp(inside.w, 0, 3))) }
+func band4(held, inside vec4) vec4 { return crossed(dot(held, vec4(0.029073, 0, 0.0063706, 0.21071)) + 2.2402*inside.y, inside.x, vec4(0.91558, 0.56475, 0.96476, 0.25*clamp(inside.w, 0, 3))) }
+func colour(a vec4, b float) vec3 {
+    return max(a.x*vec3(0.02800, -0.04428, 1.06520) + a.y*vec3(-0.28796, 0.29952, 0.05146) + a.z*vec3(-0.17476, 0.46320, -0.05941) + a.w*vec3(0.64129, 0.33980, -0.04740) + b*vec3(0.79343, -0.05824, -0.00985), 0)
+}
+func raw_above(held, inside vec4) vec3 { return colour(vec4(band0(held, inside).x, band1(held, inside).x, band2(held, inside).x, band3(held, inside).x), band4(held, inside).x) }
+func raw_below(held, inside vec4) vec3 { return colour(vec4(band0(held, inside).y, band1(held, inside).y, band2(held, inside).y, band3(held, inside).y), band4(held, inside).y) }
+func raw_through(held, inside vec4) vec3 { return colour(vec4(band0(held, inside).z, band1(held, inside).z, band2(held, inside).z, band3(held, inside).z), band4(held, inside).z) }
+// The purest yellows lie outside Rec.709 and would give back more red than came: one share for both faces, so that light passes alike both ways.
+func fair(held, inside vec4) vec3 { return 1/max(max(raw_above(held, inside), raw_below(held, inside)) + raw_through(held, inside), 1) }
+
+// Sent back from the upper face. The gloss of the cuticle is not in it: PROSPECT's own reflectance is this plus 0.038.
+func plate_above(held, inside vec4) vec3 { return raw_above(held, inside)*fair(held, inside) }
+func plate_below(held, inside vec4) vec3 { return raw_below(held, inside)*fair(held, inside) }
+// Sent through, the same from either side.
+func plate_through(held, inside vec4) vec3 { return raw_through(held, inside)*fair(held, inside) }

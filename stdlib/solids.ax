@@ -1,0 +1,47 @@
+// How far a place is from simple bodies, in mm and less than 0 inside, and what can be done with two of them. Take it in with `use solids`; `mesh NAME = solid(FUNC, LOW, HIGH)` makes the skin.
+// `//=` above a function says what it gives, or leaves, of a distance: space/README.md.
+module solids
+
+//= exact
+func ball(p vec3, r float) float { return length(p) - r }
+//= exact
+func block(p, half vec3, edge float) float {
+    q := abs(p) - half + edge
+    return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0) - edge
+}
+// Upright, round, from y = 0 to `high`.
+//= exact
+func rod(p vec3, r, high, edge float) float {
+    a := length(p.xz) - r + edge
+    b := abs(p.y - high/2) - high/2 + edge
+    return length(max(vec2(a, b), 0)) + min(max(a, b), 0) - edge
+}
+//= exact
+func ring(p vec3, wide, r float) float { return length(vec2(length(p.xz) - wide, p.y)) - r }
+// From a to b, thick ra there and rb here. Exact where both are the same; else as much too fast as it grows thinner on its way.
+func limb(p, a, b vec3, ra, rb float) float {
+    d := b - a
+    t := saturate(dot(p - a, d)/max(dot(d, d), 0.000001))
+    return length(p - a - d*t) - mix(ra, rb, t)
+}
+// Two bodies run into each other over `melt` mm; one taken out of the other; what both have.
+//= bound
+func melted(a, b, melt float) float {
+    h := max(melt - abs(a - b), 0)/max(melt, 0.000001)
+    return min(a, b) - h*h*melt/4
+}
+//= bound
+func without(a, b, melt float) float { return -melted(-a, b, melt) }
+//= bound
+func both(a, b, melt float) float { return -melted(-a, -b, melt) }
+//= exact outside, bound inside
+func shell(d, wall float) float { return abs(d + wall/2) - wall/2 }
+// The same thing again: every `pitch` mm along each axis, or n times round the upright one.
+func again(p, pitch vec3) vec3 { return p - pitch*floor(p/pitch + 0.5) }
+func around(p vec3, n float) vec3 {
+    part := 6.2831853/n
+    a := atan2(p.z, p.x)
+    b := a - part*floor(a/part + 0.5)
+    r := length(p.xz)
+    return vec3(r*cos(b), p.y, r*sin(b))
+}

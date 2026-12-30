@@ -1,0 +1,69 @@
+// Chance and unevenness: the same number for the same place on every processor and card. Take it in with `use noise`.
+module noise
+
+// One number of 0..1 for a place, and for the k-th of something with a second number to tell its uses apart: chance(k, 1), chance(k, 2).
+func chance(k, use float) float { return hash(k, use) }
+func between(k, use, lo, hi float) float { return lo + (hi - lo)*hash(k, use) }
+func chance3(p vec3) float { return hash(hash(p.x, p.y), p.z) }
+
+func ease(t vec3) vec3 { return t*t*t*(t*(t*6 - 15) + 10) }
+// One corner's slope towards a place.
+func leaning(c, d vec3) float {
+    h := chance3(c)
+    return dot(d, vec3(fract(h*61), fract(h*1021), h)*2 - 1)
+}
+// Gradient noise, about -1 to 1, one bump a unit: divide a place by the width that is wanted.
+func noise(p vec3) float {
+    c := floor(p)
+    d := p - c
+    t := ease(d)
+    a := mix(leaning(c, d), leaning(c + vec3(1,0,0), d - vec3(1,0,0)), t.x)
+    b := mix(leaning(c + vec3(0,1,0), d - vec3(0,1,0)), leaning(c + vec3(1,1,0), d - vec3(1,1,0)), t.x)
+    e := mix(leaning(c + vec3(0,0,1), d - vec3(0,0,1)), leaning(c + vec3(1,0,1), d - vec3(1,0,1)), t.x)
+    f := mix(leaning(c + vec3(0,1,1), d - vec3(0,1,1)), leaning(c + vec3(1,1,1), d - vec3(1,1,1)), t.x)
+    return mix(mix(a, b, t.y), mix(e, f, t.y), t.z)*1.4
+}
+// Five widths of it, each half as wide and half as strong.
+func fbm(p vec3) float {
+    v := 0
+    q := p
+    much := 0.52
+    for o := 0; o < 5; o++ {
+        v = v + much*noise(q)
+        q = q*2.03 + 17.7
+        much = much*0.5
+    }
+    return v
+}
+// The same folded at its middle: crests and torn edges, 0 to 1.
+func ridged(p vec3) float {
+    v := 0
+    q := p
+    much := 0.52
+    for o := 0; o < 5; o++ {
+        v = v + much*(1 - abs(noise(q)))
+        q = q*2.03 + 17.7
+        much = much*0.5
+    }
+    return v
+}
+// Cells round scattered seeds: how far the nearest is, how far the next, and a number of 0..1 that goes by the nearest.
+func cells(p vec3) vec3 {
+    c := floor(p)
+    first := 9
+    second := 9
+    own := 0
+    for i := 0; i < 27; i++ {
+        o := c + vec3(mod(i,3) - 1, mod(floor(i/3),3) - 1, floor(i/9) - 1)
+        h := chance3(o)
+        d := distance(p, o + 0.5 + 0.8*(vec3(fract(h*61), fract(h*1021), h) - 0.5))
+        if d < first {
+            second = first
+            first = d
+            own = hash(h, 5)
+        } else {
+            second = min(second, d)
+        }
+    }
+    return vec3(first, second, own)
+}

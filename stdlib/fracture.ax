@@ -1,0 +1,52 @@
+// Plane intersections and localized brittle edge loss. Arguments are signed distances in mm.
+module fracture
+
+// Carry the two closest supporting planes, including where a third plane takes over.
+func support(pair vec2, plane float) vec2 {
+    return vec2(max(pair.x,plane),max(pair.y,min(pair.x,plane)))
+}
+// A triangular wave has planar sides. Change span and direction between cuts.
+func ridgeplane(t float) float { return 1-2*abs(fract(t)-0.5) }
+// A wedge only bites within its depth of BOTH faces; the rest stays planar.
+// The same cutter works for a chipped block, a step, and a crystal.
+func chipedge(pair vec2, depth float) float {
+    return max(pair.x,0.5*(pair.x+pair.y+depth))
+}
+func splinter(q vec3) float {
+    a := ridgeplane(dot(q,vec3(0.81,0.34,-0.26)))
+    b := ridgeplane(dot(q,vec3(-0.29,0.72,0.57)))
+    c := ridgeplane(dot(q,vec3(0.13,-0.37,0.92)))
+    return max(0,min(a+0.28*b,1.32*b+0.46*c)-0.27)
+}
+// A finite, asymmetric step where the plane s breaks through the skin.
+// Both sides return to zero outside the wedge; runout bounds its length.
+func breaklip(s,runout,depth float) float {
+    return max(0,min(runout,depth-max(1.06*s,-0.41*s)))
+}
+func battered(pair vec2,q vec3,span,depth float) float {
+    if depth<=0 { return pair.x }
+    at := q/max(span,4.3*depth)
+    large := splinter(at)
+    small := splinter(at*2.71+7.34)
+    // A long spall can expose a sloping shoulder. Shorter chips cut
+    // through that lip at a different inclination, only near the edge.
+    bite := max(0,large-0.25)*1.21
+    broad := chipedge(pair,depth*bite)
+    teeth := max(0,small-0.27)*0.46
+    return max(broad,0.68*pair.x+0.32*(pair.y+depth*teeth))
+}
+
+// One finite flake removed from an exposed face. x is signed distance
+// from the supporting plane; y and z are tangential distances in mm.
+// The steep arrest faces meet a shallow, tilted floor, leaving a lip.
+func scar(local vec3, span vec2, depth float) float {
+    a := local.y/span.x
+    b := local.z/span.y
+    rim := max(abs(a+0.23*b),max(abs(b-0.18*a),0.77*abs(a-b)))
+    floorcut := 0.91-0.28*a+0.21*b-0.26*abs(b+0.53*a)
+    return local.x+depth*max(0,min(floorcut,(1-rim)*2.3))
+}
+// Two differently sized fans of short inclined fracture planes.
+func crags(q vec3) float {
+    return max(splinter(q),0.62*splinter(q.yzx*1.76+3.7))
+}

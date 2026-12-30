@@ -1,0 +1,46 @@
+// How a fit is judged and led: what a miss costs, which step is kept, when it ends, how one number moves downhill. Every rule here can be replaced by one of your own.
+module fit
+
+dial scale = 1.345 in 0.001..1000 // misses, in units of the expected noise, beyond which a robust loss gives way
+
+// What a miss of `r` costs, r already divided by the expected noise. The slope at a miss, over twice the miss, is the weight its row gets.
+func square(r float) float { return r*r }
+// Far misses count by their size and no longer by its square.
+func huber(r float) float {
+    a := abs(r)
+    if a < scale { return r*r }
+    return 2*scale*a - scale*scale
+}
+// Far misses are nearly given up. The answer depends on where the search begins, so begin at more than one place.
+func cauchy(r float) float {
+    q := r/scale
+    return scale*scale*log(1 + q*q)
+}
+
+// Whether a step is kept and how short the next one shall be. `gain` is what the step brought over what it promised.
+func accept(gain, damping float) vec2 {
+    if gain > 0.0001 {
+        // Promises kept: longer steps. Barely kept: shorter ones.
+        much := select(gain > 0.75, 0.15, select(gain < 0.25, 4, 1))
+        return vec2(1, max(damping*much, 1e-12))
+    }
+    return vec2(0, max(damping*8, 1e-6))
+}
+
+// 0 goes on, 1 is content, 2 gives up because nothing moves any more. `loss` is the root mean square miss, `goal` the one asked for,
+// `change` the part of it the last step took away, `slope` the steepest way down that is left, next to the loss.
+func stop(turn, loss, goal, change, slope float) float {
+    if loss <= goal { return 1 }
+    if slope <= 1e-14 { return 2 }
+    if turn > 0 && change <= 1e-12 { return 2 }
+    return 0
+}
+
+// One number led downhill (Kingma and Ba 2015): where it goes, and the two memories it takes along. `x` runs over 0..1 of its range.
+func adam(x, slope, mean, square, turn, rate float) vec4 {
+    m := 0.9*mean + 0.1*slope
+    v := 0.999*square + 0.001*slope*slope
+    a := m/(1 - pow(0.9, turn + 1))
+    b := v/(1 - pow(0.999, turn + 1))
+    return vec4(x - rate*a/(sqrt(b) + 1e-8), m, v, 0)
+}

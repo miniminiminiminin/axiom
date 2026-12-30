@@ -1,0 +1,28 @@
+// A crag: a leaning block, stepped back along its softer beds, parted by joints and then struck again and again. y is up, it stands on 0.
+module crag
+use stone, solids
+
+dial wide = 220 in 40..1200 // mm
+dial high = 260 in 40..1500 // mm
+dial soft = 13 in 0..80 // mm the softest beds have stepped back
+dial struck = 17 in 0..80 // mm the deepest blows went
+dial seed = 1
+
+func body(p vec3) float {
+    q := p + vec3(seed*131.7, seed*17.3, seed*71.9)
+    // The block leans and narrows towards its top.
+    lean := vec3(p.x - 0.16*p.y, p.y, p.z + 0.07*p.y)
+    slim := 1 - 0.30*p.y/high
+    d := block(lean - vec3(0, high*0.44, 0), vec3(wide*0.46*slim, high*0.46, wide*0.36*slim), 6)
+    // Two joints part it before anything else happens to it.
+    cut := 2.2 + 2.5*noise(q/70)
+    first := abs(dot(q, normalize(vec3(1, 0.12, 0.34))) - wide*(floor(dot(q, normalize(vec3(1, 0.12, 0.34)))/wide) + 0.62) + 5*noise(q/90))
+    second := abs(dot(q, normalize(vec3(-0.3, 0.05, 1))) - wide*(floor(dot(q, normalize(vec3(-0.3, 0.05, 1)))/wide) + 0.35) + 5*noise(q/80 + 5))
+    d = max(d, cut - first)
+    d = max(d, cut - second)
+    hard := bed(q, 27, 0.10)
+    d = d + soft*(1 - hard.x)
+    d = d + struck*hewn(q)
+    return max(d*0.75, -p.y)
+}
+mesh result = solid(body, -wide*0.8, -2, -wide*0.6, wide*0.8, high*1.05, wide*0.6)

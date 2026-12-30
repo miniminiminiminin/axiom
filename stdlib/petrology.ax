@@ -1,0 +1,213 @@
+// Millimetre-scale mineral fabric shared by solid erosion and surface fracture.
+module petrology
+use noise
+
+dial seed = 17
+dial grit = 1 in 0..1
+dial grain = 1.98 in 0.6..12
+// Scale the contact transition independently of grain size for atlas A/B tests.
+dial rimwidth = 1 in 0.25..2
+dial feldspar = 0.55 in 0.1..0.8
+dial mica = 0.17 in 0..0.4
+dial wear = 0.8 in 0..1
+dial fabric = 1 in 0..1
+dial dip = 0.06 in -0.8..0.8
+dial spacing = 14.0 in 5..50
+dial veinwidth = 1.65 in 0..10
+
+
+// Piecewise planar relief. Split a lattice cube into six tetrahedra.
+// Rank ties point to the same edge, so adjacent pieces share their heights.
+func shardfield(q vec3) vec2 {
+    c := floor(q)
+    f := fract(q)
+    xy := select(f.x>=f.y,1,0)
+    xz := select(f.x>=f.z,1,0)
+    yz := select(f.y>=f.z,1,0)
+    rank := vec3(xy+xz,1-xy+yz,2-xz-yz)
+    a := max(rank-1,vec3(0,0,0))
+    b := min(rank,vec3(1,1,1))
+    hi := max(f.x,max(f.y,f.z))
+    lo := min(f.x,min(f.y,f.z))
+    mid := f.x+f.y+f.z-hi-lo
+    h0 := chance3(c)
+    h1 := chance3(c+a)
+    h2 := chance3(c+b)
+    h3 := chance3(c+1)
+    mean := (1-hi)*h0+(hi-mid)*h1+(mid-lo)*h2+lo*h3
+    // Barycentric height variance is continuous across tetrahedral faces.
+    // Multiplying displacement by the raw, discontinuous gradient tears lips.
+    moment := (1-hi)*h0*h0+(hi-mid)*h1*h1+(mid-lo)*h2*h2+lo*h3*h3
+    return vec2(mean,8*max(0,moment-mean*mean))
+}
+func shard(q vec3) float { return shardfield(q).x }
+// The offset stays small even at the largest seed, so sub-mm facets survive.
+func gritspace(p vec3) vec3 {
+    return p+vec3(hash(seed,67),hash(seed,71),hash(seed,11))*173
+}
+func plates(p vec3) float {
+    q := gritspace(p)
+    a := shardfield(vec3(q.x+0.36*q.z,1.23*q.y-0.21*q.x,q.z-0.29*q.y)/9.1)
+    b := shard(vec3(q.z-0.49*q.x,q.x+0.45*q.y,1.2*q.y+0.17*q.z)/4.8)
+    // Abrasion removes irregular steps along a joint, sparing its high side.
+    lip := shard(vec3(q.x+0.21*q.y,1.63*q.y-0.25*q.x,q.z+0.33*q.x)/22)
+    return 2.62*(a.x-0.5)+1.42*(b-0.5)/(1+1.6*a.y)+5.2*max(0,lip-0.42)
+}
+
+func origin(p vec3) vec3 { return p + vec3(47.1,19.4,71.8)*seed }
+func folio(p vec3) float {
+    q := origin(p)
+    fold := 5.6*sin((q.x+0.39*q.z)/29)+6.8*noise(q/53)+1.46*noise(q/13)
+    return p.y+fabric*(fold-dip*p.x+0.09*p.z)
+}
+// Irregular spacing and thickness. The two sides of a bed meet before the cell edge.
+func bedcoordinate(h float) float {
+    return (h+2.1*sin(h*0.134)+1.7*sin(h*0.057))/spacing
+}
+func bedoffset(u float) float { return fract(u)-0.31-0.36*hash(floor(u),seed) }
+func weak(h float) float {
+    u := bedcoordinate(h)
+    k := floor(u)
+    t := abs(bedoffset(u))
+    return fabric*(1-smoothstep(0.04,0.19+0.1*hash(k,93),t))
+}
+func lensfield(p vec3,h float) float {
+    q := origin(p)
+    return noise(vec3(q.x/63,h*2.3/spacing,q.z/57))
+}
+func band(p vec3,h float) float {
+    q := origin(p)
+    lens := lensfield(p,h)
+    streak := noise(vec3(q.x/23,h*6/spacing,q.z/26))
+    return fabric*smoothstep(0.12,0.62,0.77*weak(h)+0.76*lens+0.38*streak)
+}
+// A single mineralized fissure has a pinched branch, not a painted stripe.
+func lode(p vec3) float {
+    if veinwidth<=0 { return 100 }
+    q := origin(p)
+    t := 0.89*p.x+0.44*p.y-0.21*p.z+29+4*noise(q/43)+1.23*noise(q/8)+0.44*noise(q/2.3)
+    w := veinwidth*(max(0.06,0.49+0.61*noise(q/28)+0.28*noise(q/7)))
+    fork := abs(t+0.38*(p.y+0.22*p.z-46))-0.28*w
+    return min(abs(t)-w,max(fork,48-p.y-0.22*p.z))
+}
+
+// A single coverage, independent of how many masks describe the same place.
+// Dark grains already supply the foliation contrast. Wetness and cavities
+// keep their own roughness and relief even where there is no colour overlay.
+func patina(ribbon,splitbed,mafic,spall,fault,damp,toe float) float {
+    layer := 0.49*max(ribbon,splitbed)*(1-mafic)
+    surface := max(max(0.45*spall,fault),max(0.64*damp,0.95*toe))
+    return saturate(max(layer,surface))
+}
+// Local power cells in folded coordinates. Bound the tail for a fixed stencil.
+// The winning site's ID carries its mineral, the runner-up locates grain boundaries.
+func crystal(p vec3, fine float) vec2 {
+    h := folio(p)
+    w := vec3(p.x+fabric*dip*p.y,h,p.z+fabric*0.13*p.y)
+    // Vary nucleus density smoothly in deformed material coordinates.
+    warp := vec3(noise(w/17),noise(w/10+5),noise(w/12+11))
+    q := (vec3(w.x*(1-0.26*fabric),h*(1+1.13*fabric),w.z)+warp*3.4)/grain + seed*13
+    q = q+0.095*vec3(noise(q*1.6),noise(q*1.4+4),noise(q*1.9+11))
+    base := floor(q)
+    best := 99
+    next := 99
+    who := 0
+    firstSite := base
+    nextSite := base
+    for i := 0; i < 27; i++ {
+        cell := base+vec3(mod(i,3)-1,mod(floor(i/3),3)-1,floor(i/9)-1)
+        rnd := dice(cell,19)
+        site := cell+0.5+0.74*(rnd-0.5)
+        r := q-site
+        k := hash(rnd.x,rnd.z)
+        radius := -0.23*log(1-0.94*hash(rnd.y,27))
+        cost := dot(r,r)-radius*radius
+        if cost<best {
+            nextSite = firstSite
+            firstSite = site
+            next = best
+            best = cost
+            who = k
+        } else {
+            if cost<next {
+                nextSite = site
+                next = cost
+            }
+        }
+    }
+    // Distance to the runner-up bisector in lattice units. A third
+    // bisector can be closer. This is not an exact nearest-face query.
+    gap := (next-best)/max(0.001,2*distance(firstSite,nextSite))
+    // Correlate the mineral odds at the nucleus so one cell stays whole.
+    odds := exp(2.3*noise(firstSite/4.8)+1.1*noise(firstSite/2.2))
+    key := who/(who+(1-who)*odds)
+    return vec2(smoothstep(0,rimwidth*(0.068+0.5*fine/grain),gap),key)
+}
+func ribbon(p vec3) float { return band(p,folio(p)) }
+func milky(p vec3, fine float) float {
+    width := max(fine,0.13)
+    return 1-smoothstep(-width,width,lode(p)+0.52*noise(origin(p)/2)+0.31*noise(origin(p)/0.85))
+}
+
+func splitbed(p vec3) float { return weak(folio(p)) }
+// The same winning site selects one of three phases. The two soft thresholds
+// partition the unit interval, including where a band pinches out.
+func mafic(ribbon,id float) float {
+    if mica<=0 { return 0 }
+    return 1-smoothstep(-0.019,0.019,id-darkshare(ribbon))
+}
+func darkshare(ribbon float) float { return min(0.93,mica*(1-0.70*fabric+3.57*ribbon)) }
+func felsic(ribbon,id float) float {
+    limit := darkshare(ribbon)
+    return 1-smoothstep(-0.019,0.019,id-limit-(1-limit)*feldspar)-mafic(ribbon,id)
+}
+func silica(felsic,mafic float) float { return saturate(1-felsic-mafic) }
+// A fracture plane is fixed to its crystal, with mica aligned to the fabric.
+// Fade the sub-grain relief when the projected footprint exceeds its width.
+func face(p vec3,fine,id,mafic float) float {
+    axis := vec3(hash(id,5)-0.5,hash(id,9)-0.5,hash(id,14)-0.5)
+    tilt := mix(axis,vec3(-dip,1,0.09),0.88*mafic*fabric)
+    t := fract(dot(p,tilt)/grain+id)
+    return mix(0.5,1-abs(2*t-1),1-smoothstep(0.24,0.85,fine/grain))
+}
+// Exposed mica plates reflect the actual light. Keep the mineral pigment.
+func flakes(fine,id,mafic,front float) float {
+    size := min(1,grain*(0.13+0.36*hash(id,37)))
+    ready := 1-smoothstep(0.28,0.85,fine/size)
+    return ready*mafic*smoothstep(0.08,0.67,front)*smoothstep(0.27,0.66,hash(id,55))
+}
+func pluck(front,id,mafic,felsic,ribbon float) float {
+    // Cleavage in biotite opens first. Unsupported and altered grains fall out.
+    if wear<=0 { return 0 }
+    weakspot := 0.15+0.56*mafic+0.22*felsic+0.19*ribbon
+    // Most of the failure belongs to the whole grain. An edge-only
+    // fracture around every mica plate produces an artificial dark rim.
+    stress := wear*weakspot*(0.88-0.18*front)
+    return smoothstep(0.38,0.77,stress+0.6*hash(id,81)-0.31)
+}
+
+// Minerals occur in pockets. Neighbours inherit their host's colour with
+// a smaller variation per nucleus. Colour never depends on camera or light.
+func district(p vec3,id float) float {
+    q := gritspace(p)
+    field := noise(q/44)+0.52*noise(q/17)+0.21*noise(q/6)
+    return saturate(0.51+0.78*field+0.34*(hash(id,61)-0.5))
+}
+// A fresh break in quartz or mica exposes a smooth reflector. Granulated
+// matrix and missing grains scatter broadly, including on the same layer.
+func crushed(p vec3,front,id,mafic,spall,fresh float) float {
+    q := gritspace(p)
+    worn := smoothstep(-0.45,0.38,noise(q/22)+0.47*noise(q/7)+0.33*(hash(id,31)-0.5))
+    matrix := (0.04+0.88*worn)*(1-0.72*mafic)
+    return saturate(grit*max(spall,0.16*(1-front)+matrix*(1-0.82*fresh)))
+}
+// Grain-scale fracture is phase-locked to the stone. Suppress unresolved
+// wavelengths before differentiating heights for the normal map.
+func tooth(p vec3,fine,crushed float) float {
+    q := gritspace(p)
+    a := shard(vec3(q.z+0.48*q.x,q.y-0.31*q.z,q.x-0.29*q.y)/1.49)
+    b := shard(vec3(q.x+0.43*q.z,q.z-0.53*q.y,q.y+0.3*q.x)/0.71)
+    return 0.5+grit*(0.19+0.81*crushed)*(
+        0.66*(a-0.5)*(1-smoothstep(0.26,0.74,fine))
+       +0.34*(b-0.5)*(1-smoothstep(0.13,0.35,fine)))
+}

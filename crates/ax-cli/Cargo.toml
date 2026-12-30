@@ -1,0 +1,18 @@
+[package]
+name = "ax-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Portable standalone command-line tool for checking, running, meshing, compiling, and packing .ax formulas"
+
+[[bin]]
+name = "ax"
+path = "src/main.rs"
+
+[dependencies]
+ax-lang.workspace = true
+ax-geom.workspace = true
+ax-space.workspace = true
+glam.workspace = true
+rayon.workspace = true

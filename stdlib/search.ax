@@ -1,0 +1,25 @@
+// What a found formula is worth and which measurement is worth making next. A search (law/README.md) asks these rules and no others, so what counts as good is changed here.
+module search
+
+dial sure = 1 in 0..1000 // a miss below this many noises is as good as none: finer agreement is chance
+dial word = 0.7 in 0..20 // what one more step in the formula has to earn, in the unit of a log likelihood
+dial cheap = 0.002 in 0..10 // and one more instruction of the finished program
+
+// Less is better. `miss` is the root mean square miss in noises, `seen` how many rows may be counted as independent,
+// `dials` how many numbers were fitted, `nodes` the steps written out, `ops` the instructions (Schwarz 1978, with a price for length).
+func worth(miss, seen, dials, nodes, ops float) float {
+    m := max(miss, max(sure, 1e-12))
+    return seen*log(m*m) + dials*log(max(seen, 2)) + 2*word*nodes + cheap*ops
+}
+
+// More is better. `told` is how much one measurement there is expected to say about which formula is right (in nats), `open` the same of numbers that are not decided yet,
+// `cost` what it takes, `near` how close it lies to what was measured already, 1 at the same place and 0 far off.
+func asking(told, open, cost, near float) float {
+    return (told + 0.25*open)*(1 - 0.9*near)/cost
+}
+
+// How a miss on a pattern without matching places counts: `far` is how many spreads between two pieces of the real thing a trait is off. Beyond a few spreads worse is just wrong.
+func off(far float) float {
+    a := max(abs(far) - 1, 0)
+    return a*a/(1 + a*a/36)
+}

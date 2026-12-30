@@ -1,0 +1,134 @@
+// Programmable cellular automaton and reaction-diffusion PDE rules for cellular automata and reaction-diffusion systems. Take it in with `use automata`.
+module automata
+
+dial dt = 0.5 in 0.05..1          // explicit-implicit step size on the anisotropic bed
+dial quad = 0 in -2..2            // quadratic symmetry breaking: >0 spots/furrows, 0 lines, <0 net
+dial drive = 0.30 in -0.5..1      // linear growth rate where the promoter is on
+dial cool = 0.55 in 0..1.5        // late-stage cooling so spots separate instead of fusing into worms
+dial diff = 0.35 in 0..1          // Laplacian diffusion weight for Allen-Cahn and inhibition rules
+dial bias = 0 in -1..1            // constant baseline bias added to the local pull signal
+dial sharp = 0.25 in 0..1         // valley sharpening weight for dermal microrelief and veins
+
+// Unified Swift-Hohenberg update on the anisotropic bed: du/dt = r*u - (1 + C*L)^2*u + q*u^2 - u^3 + pull.
+// `seen` is (1 + C*L)^2*x, `grow` is local promoter drive (-0.7..0.3), `t` is turn progress (0..1).
+func sh_step(x, seen, t, grow, pull, q_bias, cooling float) float {
+    r := grow
+    q := q_bias
+    if r > 0 {
+        young := 1 + 2*saturate(2 - 8*t)
+        r = r*young
+        q = q*sqrt(young)
+    }
+    if abs(q) > 0.0001 {
+        r = r - cooling*t
+    }
+    return (x + dt*(r*x - seen + q*x*x + pull + bias))/(1 + dt*x*x)
+}
+
+// Lamellar stripes, fingerprint ridges and grain bands.
+func sh_lines(x, seen, t, grow, pull float) float {
+    return sh_step(x, seen, t, grow, pull, quad, cool)
+}
+
+// Isolated hexagonal spots, tubercles and papillae.
+func sh_spots(x, seen, t, grow, pull float) float {
+    return sh_step(x, seen, t, grow, pull, 1.25 + quad, cool)
+}
+
+// Interconnected cellular net and trabecular ridges.
+func sh_net(x, seen, t, grow, pull float) float {
+    return sh_step(x, seen, t, grow, pull, -1.25 + quad, cool)
+}
+
+// Dermal microrelief morphogenesis: negative quadratic symmetry forms continuous closed polygonal
+// Langer-line furrows (high x along valleys, smooth plateaus inside cells) instead of isolated beads.
+func dermal_furrows(x, seen, lap, t, grow, pull float) float {
+    r := grow + (drive - 0.30)*saturate(grow + 0.7)
+    q := -1.15 + quad
+    if r > 0 {
+        young := 1 + 1.8*saturate(1.8 - 7*t)
+        r = r*young
+        q = q*sqrt(young)
+    }
+    r = r - cool*0.65*t
+    // Gentle Laplacian curvature damping keeps furrow junctions clean and continuous.
+    ridge := sharp*0.18*lap*(1 - 0.5*t)
+    return (x + dt*(r*x - seen + q*x*x + ridge + pull + bias))/(1 + dt*x*x)
+}
+
+// Follicle and sebaceous gland lateral-inhibition Turing rule: sharp isolated pits with quiet refractory halos.
+func pore_inhibit(x, seen, lap, t, grow, pull float) float {
+    alive := saturate(grow + 0.7)
+    r := mix(-0.75, drive + 0.12, alive)
+    q := 1.45 + quad
+    if r > 0 {
+        young := 1 + 2.2*saturate(2 - 8*t)
+        r = r*young
+        q = q*sqrt(young)
+    }
+    r = r - (cool + 0.20)*t
+    // Extra inhibition away from peaks sharpens spacing between pores.
+    inhibit := diff*0.12*lap
+    return (x + dt*(r*x - seen + q*x*x - inhibit + pull + bias))/(1 + dt*x*x)
+}
+
+// Dermal microvascular and moss-vein branching network rule: negative quadratic bias pulls ridges into loops.
+func capillary_plexus(x, seen, lap, t, grow, pull float) float {
+    alive := saturate(grow + 0.7)
+    r := mix(-0.65, drive + 0.05, alive)
+    q := -1.35 + quad
+    if r > 0 {
+        young := 1 + 1.6*saturate(1.8 - 6*t)
+        r = r*young
+        q = q*sqrt(young)
+    }
+    r = r - cool*0.45*t
+    smooth := diff*0.10*lap
+    return (x + dt*(r*x - seen + q*x*x + smooth + pull + bias))/(1 + dt*x*x)
+}
+
+// Allen-Cahn phase separation and coarsening for patina, exfoliation, rust islands and lichen fronts.
+func weather_relax(x, lap, t, grow, pull float) float {
+    alive := saturate(grow + 0.7)
+    force := mix(-0.5, drive, alive)*(x - x*x*x)
+    spread := diff*0.25*lap
+    damp := 1 + dt*(0.35 + 0.4*t)*x*x
+    return (x + dt*(force + spread + 0.6*(pull + bias)))/damp
+}
+
+dial feed = 0.038 in 0.01..0.10    // Gray-Scott substrate feed rate F
+dial kill = 0.061 in 0.03..0.12    // Gray-Scott catalyst removal rate k
+dial ratio = 0.42 in 0.10..0.90    // activator-to-substrate diffusion ratio Dv / Du
+
+// Coupled 2-species Gray-Scott reaction-diffusion (`vec2`: activator `x` + substrate depletion `y`, where substrate U = 1 - y starts at 1 when y(0) = 0).
+// Produces dividing spots, coral labyrinths, pigment borders and corrosion fronts on both DX12 and WebGPU beds.
+func gray_scott(x, y, lap, lap_y, t, grow, pull float) vec2 {
+    alive := saturate(grow + 0.7)
+    // Seed positive catalyst pockets from initial Gaussian bed noise `x` during early turns.
+    v := clamp(select(t < 0.04, saturate(0.28 + 1.35*x + 0.25*pull)*alive, 0.5*(x + 1)), 0, 1)
+    u := clamp(1 - y, 0, 1)
+    f := feed*(0.75 + 0.45*alive)
+    k := kill + 0.012*(1 - alive) - 0.004*quad
+    uvv := u*v*v
+    du := diff*0.42*lap_y*(-1) - uvv + f*(1 - u)
+    dv := diff*0.42*ratio*lap + uvv - (f + k)*v + 0.012*(pull + bias)*alive*(1 - t)
+    u_next := clamp(u + dt*1.35*du, 0, 1)
+    v_next := clamp(v + dt*1.35*dv, 0, 1)
+    // Map activator `v_next` back to signed [-1, 1] bed range for downstream scalar curves, keeping depletion `1 - u_next` in `y`.
+    return vec2(v_next*2 - 1, 1 - u_next)
+}
+
+// Crustose rock-lichen & mineral reaction front (`vec2`): concentric thallus rings with depleted halo margins that stop where colonies meet.
+func lichen_colony(x, y, lap, lap_y, t, grow, pull float) vec2 {
+    alive := saturate(grow + 0.7)
+    v := clamp(select(t < 0.05, saturate(0.24 + 1.55*x + 0.35*pull)*alive, 0.5*(x + 1)), 0, 1)
+    u := clamp(1 - y, 0, 1)
+    f := (feed + 0.006)*mix(0.45, 1.10, alive)
+    k := kill - 0.003 + 0.010*(1 - alive)
+    uvv := u*v*v
+    u_next := clamp(u + dt*1.4*(0.38*diff*(-lap_y) - uvv + f*(1 - u)), 0, 1)
+    v_next := clamp(v + dt*1.4*(0.38*diff*ratio*lap + uvv - (f + k)*v), 0, 1)
+    // Accentuate the active growing rim (`v_next * u_next`) so colony margins read crisply against weathered centres.
+    rim := saturate(v_next*(0.65 + 0.75*u_next))
+    return vec2(rim*2 - 1, 1 - u_next)
+}

@@ -1,0 +1,35 @@
+// Curves, turns and orders: where the k-th of something goes and what follows a line. Take it in with `use ways`.
+module ways
+
+func radians(degrees float) float { return degrees*0.017453293 }
+func degrees(radians float) float { return radians*57.29578 }
+func spinX(p vec3, a float) vec3 { return vec3(p.x, cos(a)*p.y - sin(a)*p.z, sin(a)*p.y + cos(a)*p.z) }
+func spinY(p vec3, a float) vec3 { return vec3(cos(a)*p.x + sin(a)*p.z, p.y, cos(a)*p.z - sin(a)*p.x) }
+func spinZ(p vec3, a float) vec3 { return vec3(cos(a)*p.x - sin(a)*p.y, sin(a)*p.x + cos(a)*p.y, p.z) }
+// A cubic through its first and last place, drawn towards the two between, and which way it goes there.
+func bow(a, b, c, d vec3, t float) vec3 {
+    s := 1 - t
+    return a*(s*s*s) + b*(3*s*s*t) + c*(3*s*t*t) + d*(t*t*t)
+}
+func heading(a, b, c, d vec3, t float) vec3 {
+    s := 1 - t
+    return normalize((b - a)*(s*s) + (c - b)*(2*s*t) + (d - c)*(t*t))
+}
+// A place `r` from a line at `at` that goes `way`, turned by u of 0..1: the wall of a pipe. `up` is any way the line never takes.
+func pipe(at, way, up vec3, r, u float) vec3 {
+    side := normalize(cross(up, way))
+    over := cross(way, side)
+    a := -6.2831853*u
+    return at + (side*cos(a) + over*sin(a))*r
+}
+// The k-th of n as the seeds of a sunflower lie: none nearer to its neighbours than another, within `r`.
+func seeded(k, n, r float) vec3 {
+    a := 2.3999632*k
+    s := r*sqrt((k + 0.5)/n)
+    return vec3(s*cos(a), 0, s*sin(a))
+}
+// The k-th in rows of `wide`, the middle of all of them at 0.
+func ranked(k, wide, count, pitch float) vec3 {
+    row := floor(k/wide)
+    return vec3(k - row*wide - (wide - 1)/2, 0, row - (ceil(count/wide) - 1)/2)*pitch
+}

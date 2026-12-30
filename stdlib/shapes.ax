@@ -1,0 +1,70 @@
+// More bodies than solids has, and more ways to put two together, each with its word for what it leaves of a distance (`//=`, space/README.md). Take it in with `use shapes`.
+module shapes
+use solids
+
+// Bodies. Every one stands on y = 0 unless it says otherwise.
+//= bound
+func egg(p, half vec3) float { return (length(p/half) - 1)*min(half.x, min(half.y, half.z)) }
+// Round, `ra` wide at its foot and `rb` at its top.
+//= bound
+func cone(p vec3, ra, rb, tall float) float {
+    side := normalize(vec2(tall, ra - rb))
+    return max((length(p.xz) - ra)*side.x + p.y*side.y, max(0 - p.y, p.y - tall))
+}
+// Its wall lies half inside `r` and half outside.
+//= bound
+func tube(p vec3, r, wall, tall float) float { return max(abs(length(p.xz) - r) - wall/2, abs(p.y - tall/2) - tall/2) }
+// Six flat sides, `across` from one to the other.
+//= bound
+func hexbar(p vec3, across, tall float) float {
+    q := abs(p.xz)
+    return max(max(q.x*0.8660254 + q.y*0.5, q.y) - across/2, abs(p.y - tall/2) - tall/2)
+}
+// Everything below a plane through `at` that looks `way`, one long.
+//= exact
+func under(p, at, way vec3) float { return dot(p - at, way) }
+// The wall between two of a gyroid's rooms: one skin that never closes and never meets itself.
+//= bound
+func gyroid(p vec3, pitch, wall float) float {
+    q := p*(6.2831853/pitch)
+    g := sin(q.x)*cos(q.y) + sin(q.y)*cos(q.z) + sin(q.z)*cos(q.x)
+    return abs(g)*pitch/10.882796 - wall/2
+}
+// An opening with straight sides `half` wide each way that go over into a point at the top: two circles whose middles lie `out` beyond the middle. It runs along z, and
+// its sides begin to lean at y = `spring`.
+//= bound
+func pointed(p vec3, half, out, spring float) float {
+    return length(vec2(abs(p.x) + out, max(p.y - spring, 0))) - half - out
+}
+// A thread of `r` wound about the upright axis at `wide`, one turn every `rise`. Close to the axis its turns run together and it rises far too fast.
+func coil(p vec3, wide, r, rise float) float {
+    turn := atan2(p.z, p.x)/6.2831853
+    y := p.y - turn*rise
+    up := y - rise*floor(y/rise + 0.5)
+    return length(vec2(length(p.xz) - wide, up*cos(atan(rise/(6.2831853*wide))))) - r
+}
+
+// Two into one. For all of these `a` and `b` are distances, below 0 inside.
+//= bound
+func thicker(d, more float) float { return d - more }
+// Joined with a flat bevel, `wide` along each. Where the two run side by side it counts a little too fast.
+//= slope 1.4142136
+func bevelled(a, b, wide float) float { return min(min(a, b), (a + b - wide)*0.70710678) }
+// Joined with a hollow of radius r, as a mason fills a corner.
+//= slope 1.4142136
+func filleted(a, b, r float) float {
+    return max(r, min(a, b)) - length(vec2(max(r - a, 0), max(r - b, 0)))
+}
+// What both have, its edge broken by a bevel, and one taken out of the other the same way.
+//= slope 1.4142136
+func chamfered(a, b, wide float) float { return 0 - bevelled(0 - a, 0 - b, wide) }
+//= slope 1.4142136
+func cutout(a, b, wide float) float { return chamfered(a, 0 - b, wide) }
+// `mark` (below 0 where it is drawn) pressed so deep into the skin, or standing so high on it.
+//= bound
+func engraved(d, mark, deep float) float { return max(d, 0 - max(mark, 0 - d - deep)) }
+//= bound
+func raised(d, mark, high float) float { return min(d, max(mark, d - high)) }
+// A bead of radius r where the skins of two meet.
+//= slope 1.4142136
+func bead(a, b, r float) float { return length(vec2(a, b)) - r }

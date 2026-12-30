@@ -1,0 +1,22 @@
+// A three-node spring chain under a rotated load. One weighted Jacobi iteration per tick.
+module spring_solve
+use quaternion, sparse
+
+buffer rotation quat = [0, 0, 0.70710678, 0.70710678]
+buffer forces vec3 = [0, 0, 0, 2, 0, 0, 4, 0, 0]
+buffer positions vec3 = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+buffer stiffness vec3 = [0, 0, 2, 0, 1, -1, 1, 0, -1, 1, 1, 3, 1, 2, -1, 2, 1, -1, 2, 2, 2]
+buffer weight = [1]
+
+kernel rotate_load(i uint, q Buffer<quat>, forces Buffer<vec3>, rhs Buffer<vec3>) {
+    rhs[i] = qrotate(q[0], forces[i])
+}
+dispatch rotate_load(rotation, forces, rhs) over forces
+dispatch spmv3(stiffness, positions, terms, rowids) over stiffness
+gather product = onto(terms, rowids) over positions
+dispatch spdiag(stiffness, diagterms) over stiffness
+gather diagonal = onto(diagterms, rowids) over positions
+dispatch spjacobi3(positions, product, rhs, diagonal, weight, moved, errors, valid) over positions
+gather worst = most(errors)
+gather valid_diagonal = least(valid)
+state positions = moved

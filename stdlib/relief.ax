@@ -1,0 +1,61 @@
+// Sculpt relief on a path or a tangent disc, in millimetres.
+module relief
+dial depth = 0.06 in 0..5
+dial size = 1 in 0.01..100
+dial span = 0 in 0..5000
+dial turn = 0 in -360..360
+dial seed = 0 in 0..10000
+
+// Set span to the length of the path to taper both ends. Leave it zero for a disc.
+func ends(u float) float {
+    t := u/max(span, 0.0001)
+    return select(span > 0, smoothstep(0,0.12,t)*(1-smoothstep(0.72,1,t)), 1)
+}
+func bell(r float) float { return exp(-r*r) }
+
+// A soft rise under the skin, narrowing towards the last point of the stroke.
+func vein(p vec3, n vec3, b vec4) float {
+    t := b.x/size
+    u := select(span > 0, saturate(b.x/max(span, 0.0001)), 0)
+    width := (1-0.46*u)*(1+0.07*sin(1.8*t+seed)+0.04*cos(3.1*t))
+    v := (b.y/size-0.10*sin(t+seed)-0.05*sin(2.7*t))/width
+    return depth*ends(b.x)*(1-0.37*u)*(0.68*bell(1.42*v)+0.32*bell(0.71*v))
+}
+
+// The taller lip follows the left bank of a directed stroke.
+func wrinkle(p vec3, n vec3, b vec4) float {
+    t := b.x/size
+    v := b.y/size-0.11*sin(0.96*t+seed)-0.045*sin(3.1*t)
+    lips := 0.34*bell(1.52*(v-0.74))+0.21*bell(1.87*(v+0.68))
+    return depth*ends(b.x)*(0.92+0.08*cos(2.48*t+seed))*(lips-1.13*bell(v*2.46))
+}
+
+// Each cell has its own eccentric pore and a raised rim. Support ends inside the cell.
+func pores(p vec3, n vec3, b vec4) float {
+    angle := turn*0.01745329252
+    u := (b.x*cos(angle)+b.y*sin(angle))/size
+    v := (b.y*cos(angle)-b.x*sin(angle))/size
+    x := u+0.33*sin(1.42*v+seed)+0.14*cos(2.33*v)
+    y := v+0.29*sin(1.32*x)+0.12*sin(2.17*x+seed)
+    a := hash(floor(x)+seed,floor(y))
+    c := hash(floor(y)-seed+41,floor(x))
+    keep := smoothstep(0.08,0.27,hash(floor(x)+35,floor(y)+seed))
+    dx := fract(x)-0.5-0.37*(a-0.5)
+    dy := fract(y)-0.5-0.32*(c-0.5)
+    r := sqrt(dx*dx+0.78*dy*dy)/(0.19+0.10*c)
+    lip := 0.17*bell((r-0.68)*4.1)
+    return depth*keep*(0.45+0.55*a)*(lip-bell(2.46*r))*(1-smoothstep(0.78,1,r))
+}
+
+// Alternate over and under at the crossing of each warp and weft.
+func textile(p vec3, n vec3, b vec4) float {
+    a := turn*0.01745329252
+    x := (b.x*cos(a)+b.y*sin(a))/size
+    y := (b.y*cos(a)-b.x*sin(a))/size
+    u := 3.14159265*(x+0.034*sin(y*0.87+seed))
+    v := 3.14159265*(y+0.027*cos(x*1.15+seed))
+    over := cos(u)*cos(v)
+    warp := 0.54*cos(2*u)+0.55*over
+    weft := 0.54*cos(2*v)-0.55*over
+    return depth*(max(warp,weft)-0.47)
+}

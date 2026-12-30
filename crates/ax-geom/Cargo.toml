@@ -1,0 +1,13 @@
+[package]
+name = "ax-geom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Formula-based mesh generation, solid proving, placement evaluation, and lightweight OBJ/GLB export for .ax modules"
+
+[dependencies]
+ax-lang.workspace = true
+ax-space.workspace = true
+glam.workspace = true
+rayon.workspace = true

@@ -1,0 +1,75 @@
+// Cut two 20-degree involute spur wheels from a common 4 mm module and drive them by one angle.
+module gear
+
+// Driver position in radians. Positive angles turn the larger wheel counterclockwise from +Z.
+buffer rotation = [0.14]
+
+// One half tooth. The unwound length of the base circle gives both angle and radius.
+// The two root samples leave running clearance at the bottom of the mating slot.
+func flank(sample float, teeth float) vec2 {
+    pitch := 2.0 * teeth
+    base := pitch * 0.939692621
+    tip := pitch + 4.0
+    halfWidth := (1.570796327 - 0.055) / teeth + 0.014904384
+    if sample < 0.5 { return vec2(pitch-5.0, 3.141592654/teeth) }
+    if sample < 1.5 { return vec2(pitch-5.0, halfWidth + 0.8/pitch) }
+    if sample < 2.5 { return vec2(pitch-4.48, halfWidth + 0.16/pitch) }
+    if sample > 7.5 { return vec2(tip, 0.0) }
+    roll := (sample - 3.0) * 0.25 * sqrt(tip*tip/(base*base) - 1.0)
+    return vec2(base*sqrt(1.0+roll*roll), halfWidth - (roll-atan(roll)))
+}
+
+// A radial cut from the shaft hole across the boss, the recessed web and the bevelled tooth.
+func section(j float, bore float, root float, outer float) vec2 {
+    if j < 0.5 { return vec2(bore, 8.2) }
+    if j < 1.5 { return vec2(bore+0.8, 9.0) }
+    if j < 2.5 { return vec2(bore+4.6, 9.0) }
+    if j < 3.5 { return vec2(bore+5.3, 8.3) }
+    if j < 4.5 { return vec2(bore+5.3, 4.0) }
+    if j < 5.5 { return vec2(bore+6.1, 3.2) }
+    if j < 6.5 { return vec2(root-6.4, 3.2) }
+    if j < 7.5 { return vec2(root-5.6, 4.0) }
+    if j < 8.5 { return vec2(root-5.6, 5.5) }
+    if j < 9.5 { return vec2(root-4.9, 6.2) }
+    if j < 10.5 { return vec2(outer-0.55, 6.2) }
+    return vec2(outer, 5.65)
+}
+
+func wheelPoint(id float, turn float) vec3 {
+    small := step(9216.0,id)
+    teeth := 24.0 - 6.0*small
+    local := id - small*9216.0
+    ring := floor(local/24.0)
+    cut := local - 24.0*ring
+    tooth := floor(ring/16.0)
+    toothStep := ring - 16.0*tooth
+    edge := flank(min(toothStep,16.0-toothStep), teeth)
+    a := 6.283185307*tooth/teeth + sign(toothStep-8.0)*edge.y
+    phase := turn + small*(3.141592654/teeth - turn*(1.0+24.0/teeth))
+    side := section(min(cut,23.0-cut),10.0-2.0*small,teeth*2.0-5.0,edge.x)
+    return vec3(-36.0+84.0*small + side.x*cos(a+phase), side.x*sin(a+phase), side.y*sign(11.5-cut))
+}
+
+// Wrap both seams by index. The side shared with the next quad is traversed in reverse.
+func wheelFace(id float) vec3 {
+    a := floor(id/2.0)
+    local := a - 9216.0*step(9216.0,a)
+    v := local - 24.0*floor(local/24.0)
+    count := 9216.0 - 2304.0*step(9216.0,a)
+    around := 24.0 - count*step(count-24.0,local)
+    across := 1.0 - 24.0*step(23.0,v)
+    if id-2.0*a < 0.5 { return vec3(a,a+across,a+around+across) }
+    return vec3(a,a+around+across,a+around)
+}
+
+kernel turnPair(i uint, angle [1]float, p Buffer<vec3>) {
+    p[i] = wheelPoint(i,angle[0])
+}
+kernel linkPair(i uint, f Buffer<vec3>) {
+    f[i] = wheelFace(i)
+}
+
+// 42 teeth, 16 radial samples per tooth, 24 points per section, 2 triangles per quad.
+dispatch turnPair(rotation, points) over 16128
+dispatch linkPair(triangles) over 32256
+mesh result = mesh(points,triangles)
