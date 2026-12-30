@@ -1,0 +1,120 @@
+// Grow a crown of five arching fronds with staggered, folded leaflets, in millimetres with Y up.
+module fern
+
+// Wind amplitude in mm at 300 mm height, then phase in radians.
+buffer wind = [24.0, 0.85]
+
+// A frond is an arc in a radial plane. Its tangent and the axis across it follow that arc.
+func azimuth(k float) float {
+    return 2.39996323*k + 0.19*sin(3.3*k+1.2)
+}
+func radial(k float) vec3 {
+    a := azimuth(k)
+    return vec3(cos(a),0.0,sin(a))
+}
+func lateral(k float) vec3 {
+    a := azimuth(k)
+    return vec3(-sin(a),0.0,cos(a))
+}
+func bend(k float) float {
+    return 0.68 + 0.388*k + 0.103*cos(2.82*k)
+}
+func stalk(k float, s float) vec3 {
+    radius := (451.0 + 42.0*sin(3.65*k+0.41) - 14.6*k)/bend(k)
+    start := 0.083 + 0.037*k
+    a := start + s*bend(k)
+    run := 6.7 + 1.88*k + radius*(cos(start)-cos(a))
+    rise := radius*(sin(a)-sin(start))
+    return radial(k)*run + vec3(0.0,rise,0.0)
+}
+
+// A common wind field advects the lamina and its attachment through exactly the same map.
+func breeze(p vec3, gust float, phase float) vec3 {
+    h := p.y/300.0
+    sway := gust*h*h
+    wave := sin(phase - 0.0061*p.y + 0.0028*p.z)
+    return p + vec3(sway*(0.72+0.48*wave), -0.088*sway, 0.29*sway*cos(phase+0.009*p.x))
+}
+
+// Each tube has two single poles and eight samples per interior ring. The section
+// direction runs counterclockwise about the growing axis, including at both caps.
+func tubeFace(id float, rings float) vec3 {
+    part := floor(id/(16.0*rings))
+    base := part*(2.0+8.0*rings)
+    f := id - part*16.0*rings
+    if f < 8.0 { return vec3(base,base+1.0+mod(f+1.0,8.0),base+1.0+f) }
+    last := f - (16.0*rings-8.0)
+    end := base+1.0+8.0*rings
+    if last >= 0.0 { return vec3(end,end-8.0+last,end-8.0+mod(last+1.0,8.0)) }
+    cell := floor((f-8.0)/2.0)
+    a := base + 1.0 + cell
+    b := a + 1.0 - 8.0*step(7.0,mod(cell,8.0))
+    if f-8.0-2.0*cell < 0.5 { return vec3(a,b,b+8.0) }
+    return vec3(a,b+8.0,a+8.0)
+}
+
+func stemPoint(id float) vec3 {
+    k := floor(id/322.0)
+    v := id-322.0*k
+    if v < 0.5 { return stalk(k,0.0) }
+    if v > 320.5 { return stalk(k,1.0) }
+    s := 0.001 + (0.992/39.0)*floor((v-1.0)/8.0)
+    a := 0.083 + 0.037*k + s*bend(k)
+    outer := radial(k)*cos(a) - vec3(0.0,sin(a),0.0)
+    angle := 0.785398163*mod(v-1.0,8.0)
+    width := 0.28 + 2.82*(1.0-s)
+    return stalk(k,s) + (lateral(k)*cos(angle) + outer*(0.84*sin(angle)))*width
+}
+
+func bladePoint(id float) vec3 {
+    leaf := floor(id/90.0)
+    k := floor(leaf/38.0)
+    j := leaf-38.0*k
+    hand := 2.0*mod(j,2.0)-1.0
+    v := id-90.0*leaf
+    // Opposite rows have a slight offset along the stem. The youngest leaves point forward.
+    age := (floor(j/2.0)+0.22*hand+0.28)/18.5
+    s := 0.204 + 0.777*age
+    a := 0.083 + 0.037*k + s*bend(k)
+    tangent := radial(k)*sin(a) + vec3(0.0,cos(a),0.0)
+    inner := vec3(0.0,sin(a),0.0) - radial(k)*cos(a)
+    sideways := lateral(k)*hand
+    tilt := 0.24 + 0.46*age + 0.17*age*age + 0.041*sin(1.71*j+k)
+    blade := sideways*cos(tilt) + tangent*sin(tilt)
+    across := tangent*cos(tilt) - sideways*sin(tilt)
+    // The compact basal attachment widens into a rippled blade and a fine tip.
+    u := (floor((v-1.0)/8.0)+1.0)/12.0
+    width := (4.88 - 0.18*k)*(1.0-0.78*age*age)
+    lengthMM := (42.0+46.0*sin(2.53*age+0.25)-54.0*age*age)*(1.0-0.045*k+0.041*cos(4.1*j))
+    scallop := 1.0 - 0.092*cos(37.699112*u)
+    span := width*(1.0-0.62*u)*sqrt(max(0.0,sin(3.14159265*u)))*scallop
+    angle := 0.785398163*mod(v-1.0,8.0)
+    x := cos(angle)
+    vein := span*(0.26*abs(x) + 0.085*hand*sin(angle))
+    roll := span*x*(0.09*sin(3.1*k+2.4*j) + 0.28*sin(3.3*u+1.6*age))
+    tip := lengthMM*u*u*(0.15-0.23*u+0.08*cos(1.43*j))
+    curl := (0.062*u*u+0.03*sin(3.14159265*u))*lengthMM
+    return stalk(k,s) + blade*(u*lengthMM) + across*(span*x+curl) + inner*(tip+vein+roll)
+}
+
+kernel growStems(i uint, air [2]float, points Buffer<vec3>) {
+    points[i] = breeze(stemPoint(i),air[0],air[1])
+}
+kernel growLeaves(i uint, air [2]float, points Buffer<vec3>) {
+    points[i] = breeze(bladePoint(i),air[0],air[1])
+}
+kernel stemFaces(i uint, triangles Buffer<vec3>) {
+    triangles[i] = tubeFace(i,40.0)
+}
+kernel leafFaces(i uint, triangles Buffer<vec3>) {
+    triangles[i] = tubeFace(i,11.0)
+}
+
+// Five stems with 40 rings each and 38 leaflets per stem with 11 rings each.
+dispatch growStems(wind, rachis) over 1610
+dispatch stemFaces(stalks) over 3200
+mesh stems = mesh(rachis,stalks)
+dispatch growLeaves(wind, lamina) over 17100
+dispatch leafFaces(blades) over 33440
+mesh leaves = mesh(lamina,blades)
+mesh result = join(stems,leaves)

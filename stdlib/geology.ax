@@ -1,0 +1,82 @@
+// Causal geological surface laws for multi-channel `surface ax geology.*` passes: bedding, brittle chips, mineral phases, and weathering. Take it in with `use geology`.
+module geology
+use noise, stone, petrology, fracture
+
+dial chip_mm = 1.6 in 0..12        // depth of brittle fracture chips in mm
+dial joint_mm = 0.65 in 0..6       // bedding-joint recess depth in mm
+dial dust = 0.35 in 0..1           // upward-facing mineral dust accumulation
+dial dampness = 0.28 in 0..1       // crevice moisture and dark mineral patina
+dial abrasion = 0.40 in 0..1       // exposed-edge abrasion exposing pale fresh stone
+
+// Coupled mineral fracture and bedding pass (`writes height rough coat deep`).
+// Hard beds and fresh quartz/mica breaks stay crisp and reflective; plucked joints and crushed matrix turn rough and matte.
+func stratified_chip(p, n vec3, fine, height, rough, coat, deep, edge float) vec4 {
+    rib := petrology.ribbon(p)
+    split := petrology.splitbed(p)
+    crys := petrology.crystal(p, fine)
+    front := crys.x
+    cid := crys.y
+    // Quantise continuous exp()-derived crystal ID onto an exact power-of-two lattice before passing to bit-exact hash(id, k) helpers
+    // so 1-ULP transcendental differences cannot flip crystal hashes between DX12, Vulkan/wgpu, Metal and CPU.
+    cid_id := floor(cid*256)/256
+    maf := petrology.mafic(rib, cid)
+    fel := petrology.felsic(rib, cid)
+    plucked := petrology.pluck(front, cid_id, maf, fel, rib)
+    spall := saturate(stone.hewn(p)*(0.55 + 0.45*edge))
+    fresh := saturate(edge*abrasion + spall*0.75)
+    crush := petrology.crushed(p, front, cid_id, maf, spall, fresh)
+    tooth_h := (petrology.tooth(p, fine, crush) - 0.5)*0.45
+    cleave := (petrology.face(p, fine, cid_id, maf) - 0.5)*0.18*(1 - crush)
+    mica_glint := petrology.flakes(fine, cid_id, maf, front)
+    h_out := height - chip_mm*spall - joint_mm*split - 0.25*plucked + tooth_h + cleave
+    r_out := clamp(mix(rough, 0.26, mica_glint*0.65) + 0.28*crush + 0.14*plucked - 0.16*fresh*(1 - crush), 0.12, 0.96)
+    c_out := clamp(max(coat, 0.18*mica_glint + 0.08*fresh*(1 - crush)), 0, 0.75)
+    d_out := clamp(mix(deep, 0.45, (1 - maf)*(1 - crush)*0.35), 0, 2.5)
+    return vec4(h_out, r_out, c_out, d_out)
+}
+
+// Causal weathering and mineral patina pass (`writes red green blue rough`).
+// Colour follows physics: dust collects on upward faces, damp patina darkens low joints, and edges abrade to fresh mineral.
+func weather_patina(p, n vec3, fine, height, red, green, blue, rough, up, edge float) vec4 {
+    rib := petrology.ribbon(p)
+    split := petrology.splitbed(p)
+    crys := petrology.crystal(p, fine)
+    cid := crys.y
+    cid_id := floor(cid*256)/256
+    maf := petrology.mafic(rib, cid)
+    fel := petrology.felsic(rib, cid)
+    dist_v := petrology.district(p, cid_id)
+    // Mineral phase base colours in linear RGB: dark biotite/mafic, warm feldspar, pale quartz.
+    c_maf := vec3(0.06, 0.065, 0.075)*(0.8 + 0.4*dist_v)
+    c_fel := vec3(0.46, 0.39, 0.33)*(0.8 + 0.4*dist_v)
+    c_qtz := vec3(0.56, 0.55, 0.52)*(0.85 + 0.3*dist_v)
+    sil := petrology.silica(fel, maf)
+    mineral := c_maf*maf + c_fel*fel + c_qtz*sil
+    // Blend with incoming ground colour so genome `ground colour` still steers rock family hue.
+    col := mix(vec3(red, green, blue), mineral, 0.78)
+    // Crevice moisture & biological darkening where height sits low or bedding splits open.
+    hollow := saturate(-height/max(chip_mm + joint_mm, 0.5))
+    damp := saturate(dampness*(0.45*hollow + 0.65*split)*(0.6 + 0.6*fbm(p/18 + 9)))
+    col = col*mix(vec3(1, 1, 1), vec3(0.42, 0.44, 0.40), damp)
+    // Upward-facing dust settles softly in calm shelves, washed off steep walls.
+    settle := saturate(dust*smoothstep(0.55, 0.92, up)*(0.4 + 0.6*hollow)*(0.65 + 0.5*fbm(p/24 + 21)))
+    col = mix(col, vec3(0.54, 0.50, 0.43), settle*0.55)
+    // Exposed edges wear clean toward fresh fractured stone.
+    worn := saturate(abrasion*smoothstep(0.25, 0.78, edge)*(1 - damp*0.5))
+    col = mix(col, c_qtz*1.06, worn*0.35)
+    r_out := clamp(rough + 0.16*settle - 0.24*damp*(1 - settle) - 0.08*worn, 0.14, 0.98)
+    return vec4(col.x, col.y, col.z, r_out)
+}
+
+// Water-cut rills and damp film pass (`writes height rough coat coat_rough`).
+func flow_ripple(p, n vec3, fine, height, rough, coat, up float) vec4 {
+    slope := saturate(1 - abs(up*2 - 1))
+    q := p + 2.4*vec3(noise(p/11), 0, noise(p/11 + 19))
+    rill := smoothstep(0.58, 0.94, ridged(vec3(q.x/5.5, q.y/26, q.z/5.5)))*slope
+    wet := saturate(dampness*(0.35 + 0.85*rill)*(1 - smoothstep(0.05, 0.8, height)))
+    h_out := height - 0.35*rill*(1 - smoothstep(0.2, 0.9, fine))
+    r_out := clamp(rough - 0.28*wet, 0.08, 0.95)
+    c_out := clamp(max(coat, 0.75*wet), 0, 0.95)
+    cr_out := clamp(mix(0.32, 0.06, wet), 0.04, 0.55)
+    return vec4(h_out, r_out, c_out, cr_out)
+}

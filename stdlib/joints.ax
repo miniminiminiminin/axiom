@@ -1,0 +1,47 @@
+// What a body that moves is told by: turns about a joint, a limb of two bones that reaches for a place, and a foot that stands while the body goes over it. A movement is a function
+// `func NAME(p vec3, t float) vec3`: where the place p of the thing at rest is at second t. A thing takes it as `moves = "ax MODULE.NAME"` (stdlib/README.md).
+module joints
+
+func rot(v vec2, a float) vec2 { return vec2(v.x*cos(a) - v.y*sin(a), v.x*sin(a) + v.y*cos(a)) }
+func way(v vec2) float { return atan2(v.y, v.x) }
+// Turned by `a` radians about a place `at`, in the plane that x and y lie in: from x towards y.
+func turnz(p, at vec3, a float) vec3 {
+    q := rot(vec2(p.x - at.x, p.y - at.y), a)
+    return vec3(at.x + q.x, at.y + q.y, p.z)
+}
+// The same from z towards x, and from y towards z.
+func turny(p, at vec3, a float) vec3 {
+    q := rot(vec2(p.z - at.z, p.x - at.x), a)
+    return vec3(at.x + q.y, p.y, at.z + q.x)
+}
+func turnx(p, at vec3, a float) vec3 {
+    q := rot(vec2(p.y - at.y, p.z - at.z), a)
+    return vec3(p.x, at.y + q.x, at.z + q.y)
+}
+
+// ---- a limb of two bones, long `one` and `two`, from `from` to `to`
+// How far the first bone turns away from the line between the two.
+func opens(from, to vec2, one, two float) float {
+    far := max(length(to - from), 1)
+    c := clamp((one*one + far*far - two*two)/(2*one*far), -1, 1)
+    return atan2(sqrt(max(1 - c*c, 0)), c)
+}
+// Where its middle joint is; `side` 1 or -1 says on which side of that line.
+func joint(from, to vec2, one, two, side float) vec2 {
+    return from + rot(vec2(one, 0), way(to - from) + side*opens(from, to, one, two))
+}
+// Drawn nearer to `to` if it is further off than the limb is long.
+func within(from, to vec2, most float) vec2 { return to + (from - to)*min(1, most/max(length(from - to), 1)) }
+
+// ---- a foot in a stride, s from 0 where it lands to 1 where it lands again; `duty`: for how much of that it stands
+// Where it is along the way, 0.5 before the body to -0.5 behind it: it stands on the ground, that is, goes back as evenly as the body goes on, and leaves and meets the ground at that speed.
+func strides(s, duty float) float {
+    v := saturate((s - duty)/(1 - duty))
+    m := -(1 - duty)/duty
+    v2 := v*v
+    v3 := v2*v
+    return select(s < duty, 0.5 - s/duty, -0.5*(2*v3 - 3*v2 + 1) + m*(v3 - 2*v2 + v) + 0.5*(3*v2 - 2*v3) + m*(v3 - v2))
+}
+// How far through its stand, and how far through its swing, 0 to 1.
+func stood(s, duty float) float { return saturate(s/duty) }
+func swung(s, duty float) float { return saturate((s - duty)/(1 - duty)) }

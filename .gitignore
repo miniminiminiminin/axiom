@@ -1,0 +1,13 @@
+/target/
+/dist/
+/dist-smoke/
+/bare-smoke/
+**/*.glb
+**/*.obj
+**/*.cuh
+**/*.packed.ax
+.env
+.env.*
+*.pem
+*.key
+__pycache__/

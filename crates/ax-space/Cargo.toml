@@ -1,0 +1,12 @@
+[package]
+name = "ax-space"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Interval-bounded signed-distance meshing with sharp-edge QEF for AX formulas"
+
+[dependencies]
+ax-lang.workspace = true
+glam.workspace = true
+rayon.workspace = true

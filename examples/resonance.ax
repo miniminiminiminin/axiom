@@ -1,0 +1,62 @@
+// Resonance: a fluted vessel with a rolled gold lip following a travelling wave. Millimetres, Y up.
+module resonance
+dial seed = 17
+dial twist = 1.05 in -1.4..1.4
+dial ribs = 21 in 12..36 whole
+dial depth = 1 in 0..1.4
+const TAU = 6.2831853
+const AROUND = 480
+const ROWS = 112
+const WALL_MM = 2.2
+
+// Two modes run at different speeds. The mixed partial measures how fast
+// the transverse slope changes on the way up the wall.
+struct Mode { frequency, speed, weight float }
+func wave(phase, rise float) float {
+    modes := [2]Mode{Mode(1, 1, 1), Mode(2, 1.6, .105)}
+    var value float
+    for k in 0..2 {
+        tone := modes[k]
+        value += tone.weight * cos(tone.frequency * phase - tone.speed * rise)
+    }
+    return value
+}
+derive coupling = hessian(wave, phase, rise)
+
+func fluting(phase, rise float) float {
+    h := coupling(phase, rise)
+    if coupling_ok(phase, rise) { return h[0].y }
+    return 0
+}
+
+func wall(u, v float) vec3 {
+    a := TAU*u
+    peak := cos(5*a + TAU*hash(seed, 3) - 1.25*v)
+    tilt := sin(2*a + TAU*hash(seed, 8))
+    curl := v*v*v*v
+    cut := fluting(ribs*a, ribs*twist*v)
+    r := 115*v + 11*sin(3.14159265*v) + curl*(10*peak + 4*tilt)
+    y := 8 + 94*v*v + curl*(15*peak + 7*tilt)
+    // Ease the flutes before the lip so the offset glaze can turn the corner.
+    lift := depth*v*v*(5.2*cut*(1 - .92*smoothstep(.74, 1, v)) + 2.0*peak)
+    return vec3((r + lift)*cos(a), y - .68*lift, (r + lift)*sin(a))
+}
+
+// Use the sheet's edge frame. The second surface sits 2.2 mm inward,
+// so centre the wire halfway between the two sides, even in steep folds.
+func wire(u, v, level, inset, radius float) vec3 {
+    edge := wall(u, level)
+    du := 1.0/AROUND
+    dv := 1.0/ROWS
+    along := normalize(wall(u + du, level) - wall(u - du, level))
+    across := normalize(cross(wall(u, min(1, level + dv)) - wall(u, level - dv), along))
+    up := cross(along, across)
+    b := TAU*v
+    return edge - inset*across + radius*(across*cos(b) + up*sin(b))
+}
+func roll(u, v float) vec3 { return wire(u, v, 1, WALL_MM*.5, 1.52) }
+func trim(u, v float) vec3 { return wire(u, v, 1 - 4.0/ROWS, WALL_MM, .48) }
+
+mesh rim = sheet(roll, AROUND, 16, round)
+mesh line = sheet(trim, AROUND, 10, round)
+mesh bowl = sheet(wall, AROUND, ROWS, round)

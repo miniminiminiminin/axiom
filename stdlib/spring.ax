@@ -1,0 +1,26 @@
+// A weight on a spring that loses speed, as a film shows it: where it hangs at a moment. For finding its numbers from a film see law/README.md.
+// From places and times alone only two of the three numbers of `hung` can be known: everything twice as heavy, twice as stiff and twice as slow swings the same. `swings` says what a film does tell.
+module spring
+
+dial pull = 40 in 0.5..4000 // s^-2, stiffness over mass
+dial loss = 0.8 in 0.01..30 // s^-1, drag over mass
+dial rest = 0 in -500..500 // mm, where it comes to rest
+dial from = 100 in -500..500 // mm, where it was let go
+dial mass = 100 in 1..10000 // g
+dial stiff = 4000 in 10..1000000 // g/s^2
+dial drag = 80 in 0.1..100000 // g/s
+
+// Let go at `from` with no speed. Above the point where it no longer swings the root is held at a little: see `spring_step` for those.
+func swinging(t, pulled, lost float) float {
+    a := lost/2
+    w := sqrt(max(pulled - a*a, 0.0001))
+    return rest + (from - rest)*exp(0 - a*t)*(cos(w*t) + a/w*sin(w*t))
+}
+func swings(t float) float { return swinging(t, pull, loss) }
+func hung(t float) float { return swinging(t, stiff/mass, drag/mass) }
+
+// One tick of `dt` seconds for place and speed, for runs that something else pushes: x is x, y its speed.
+func spring_step(s vec2, push, dt float) vec2 {
+    v := s.y + dt*(push - pull*(s.x - rest) - loss*s.y)
+    return vec2(s.x + dt*v, v)
+}

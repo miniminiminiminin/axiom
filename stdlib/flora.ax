@@ -1,0 +1,66 @@
+// Parametric plant stem, phyllotaxis, frond and bark-fissure laws bridging .grow herbs and .life trees into .ax. Take it in with `use flora`.
+module flora
+use ways, leaf, noise
+
+dial fissure_mm = 2.2 in 0..12     // bark fissure depth in mm
+dial girth_mm = 180 in 10..2000    // trunk/limb circumference scale driving bark splitting
+dial moss_hold = 0.38 in 0..1      // moss velvet colonization on damp upper bark crevices
+
+// Golden-angle (137.508 deg) phyllotactic divergence angle for the k-th leaf, frond or branch.
+func phyllotaxis(k, seed, jitter float) float {
+    return 2.3999632*k + jitter*(hash(k, seed + 7) - 0.5) + 6.2831853*hash(seed, 11)
+}
+
+// Biologically tapered shoot or branch radius with basal collar flare.
+func taper_stem(t, r_base, r_tip, flare float) float {
+    s := saturate(t)
+    return mix(r_base, r_tip, pow(s, 0.82)) + r_base*flare*exp(-12*s)
+}
+
+// Gravitropic / phototropic shoot centerline along t in 0..1 (replaces .grow rewrite bending in closed form).
+func shoot_curve(t, pitch_sin, load, grav, veer float) vec3 {
+    b := vec4(leaf.steep(pitch_sin), load, clamp(grav, 0.1, 1), 0)
+    return leaf.carried(0, saturate(t), b, veer)
+}
+
+// Daughter branch heading launched at `spread_rad` off parent `along` and rolled `roll_rad` around it.
+func fork_dir(along, up vec3, spread_rad, roll_rad float) vec3 {
+    a := along/max(length(along), 0.0001)
+    side_raw := cross(up, a)
+    side_alt := cross(vec3(1, 0, 0), a)
+    side := select(length(side_raw) > 0.001, side_raw, side_alt)
+    side = side/max(length(side), 0.0001)
+    over := cross(a, side)
+    radial := side*cos(roll_rad) + over*sin(roll_rad)
+    return normalize(a*cos(spread_rad) + radial*sin(spread_rad))
+}
+
+// Parametric single herb, sedge or fern blade using leaf.ax outline, gutter section and cantilever weight.
+func herb_blade(u, v, blade_len, blade_wide, gutter, bend_load, roll_in float) vec3 {
+    s := 1 - 2*u
+    b := vec4(leaf.steep(0.76), bend_load, 0.55, 0)
+    spine := blade_len*leaf.carried(0, v, b, 0)
+    along := leaf.way(v, b, 0)
+    across := leaf.aside(v, 0)
+    half_w := 0.5*blade_wide*leaf.outlined(v, 0.28, 0.14, 1.0, 1.6)
+    sect := leaf.section(s, gutter*(1 - 0.55*v), -0.22, roll_in)
+    return spine + leaf.laid_on(along, across, half_w*sect.x, half_w*sect.y, 0)
+}
+
+// Causal girth-driven bark splitting and mossy crevice pass (`writes height rough coat fuzz`).
+// Thicker trunks stretch and split deeper plates; moss colonizes upward-facing shaded fissures.
+func bark_surface(p, n vec3, fine, height, rough, coat, fuzz, up float) vec4 {
+    stretch := clamp(girth_mm/140, 0.35, 3.5)
+    pitch := max(8*stretch, 4)
+    q := vec3(p.x/pitch, p.y/(pitch*5.5), p.z/pitch)
+    warp := vec3(noise(q*0.7 + 4), noise(q*0.5 + 11)*0.2, noise(q*0.7 + 19))
+    cracks := smoothstep(0.45, 0.88, ridged(q + 0.45*warp))
+    fine_grain := (0.5 + 0.5*fbm(vec3(p.x/1.6, p.y/14, p.z/1.6)))*(1 - smoothstep(0.25, 1.2, fine))
+    split := saturate(cracks*clamp(stretch*0.65, 0.35, 1.4))
+    moss := saturate(moss_hold*smoothstep(0.48, 0.86, up)*(0.35 + 0.65*split)*(0.5 + 0.6*fbm(p/18 + 31)))
+    h_out := height - fissure_mm*split + 0.22*fine_grain*(1 - split) + 0.35*moss
+    r_out := clamp(rough + 0.14*split + 0.12*moss - 0.06*(1 - split), 0.35, 0.98)
+    c_out := clamp(coat*(1 - 0.7*split)*(1 - moss), 0, 0.4)
+    f_out := clamp(max(fuzz, 0.78*moss), 0, 1)
+    return vec4(h_out, r_out, c_out, f_out)
+}

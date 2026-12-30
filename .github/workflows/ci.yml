@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  privacy-and-leak-gate:
+    name: Privacy, Secret & Directive Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks secret scan (open-source CLI, personal & org compatible)
+        run: |
+          GITLEAKS_VER="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VER}/gitleaks_${GITLEAKS_VER}_linux_x64.tar.gz" | tar -xz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --verbose --redact
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit PII, secrets, user directives, comments & monorepo leaks
+        run: python3 scripts/audit.py --strict --check-git .
+
+      - name: Verify comment & directive sanitization hygiene
+        run: python3 scripts/sanitize.py --check .
+
+  invariants-and-supply-chain:
+    name: Zero-Dep Invariant, Format & Supply Chain
+    needs: privacy-and-leak-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify ax-lang has zero third-party dependencies
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys
+          meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1"], text=True))
+          pkg = next(p for p in meta["packages"] if p["name"] == "ax-lang")
+          deps = [d["name"] for d in pkg["dependencies"] if d.get("kind") in (None, "build")]
+          if deps:
+              sys.exit(f"FAIL: ax-lang must stay zero-dependency, found: {deps}")
+          print("ok: ax-lang has 0 external dependencies")
+          PY
+
+      - name: Security advisories (cargo-audit)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: License & dependency policy (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+      - name: Clippy check
+        run: cargo clippy --workspace --all-targets
+
+  test-matrix:
+    name: Test & CLI Smoke (${{ matrix.os }})
+    needs: privacy-and-leak-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace release tests
+        run: cargo test --workspace --release
+
+      - name: Build portable ax CLI with path remapping and scan binary for leaks
+        shell: bash
+        run: |
+          CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
+          EXTRA_FLAGS="--remap-path-prefix=${CARGO_DIR}=/cargo --remap-path-prefix=${HOME}=/home --remap-path-prefix=${PWD}=/src"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            EXTRA_FLAGS="${EXTRA_FLAGS} -C link-arg=/PDBALTPATH:%_PDB%"
+          fi
+          RUSTFLAGS="${EXTRA_FLAGS}" cargo build --release -p ax-cli
+          EXE="target/release/ax"
+          if [ -f "target/release/ax.exe" ]; then EXE="target/release/ax.exe"; fi
+          python3 scripts/audit.py --strict --binary "$EXE" .
+
+      - name: End-to-end CLI smoke test (isolated from source tree)
+        shell: bash
+        run: |
+          python3 scripts/dist.py --profile release --no-build --out dist-smoke
+          cd dist-smoke
+          EXE="./ax"
+          if [ -f "./ax.exe" ]; then EXE="./ax.exe"; fi
+          "$EXE" --version
+          "$EXE" check stdlib examples --json
+          "$EXE" mesh examples/fern.ax --out fern.glb
+          "$EXE" mesh examples/crag.ax --fine 4 --out crag.glb
+          "$EXE" run examples/spring_solve.ax --ticks 20 --buffer positions
+          "$EXE" run examples/resonance.ax --func fluting --args 0,0
+          "$EXE" compile examples/crag.ax --target cuda --func body --out crag.cuh
+          "$EXE" compile stdlib/noise.ax --target wgsl --out noise.wgsl
+          "$EXE" compile examples/crag.ax --target hlsl --func body --live --out crag.hlsl
+          "$EXE" compile examples/fern.ax --target glsl --func stemPoint --out stem.glsl
+          "$EXE" compile examples/resonance.ax --target rust --func fluting --out fluting.rs
+          mkdir -p ../bare-smoke
+          "$EXE" pack examples/crag.ax --out ../bare-smoke/crag.standalone.ax
+          cp "$EXE" ../bare-smoke/
+          cd ../bare-smoke
+          "$EXE" check crag.standalone.ax
+          "$EXE" mesh crag.standalone.ax --fine 4 --out crag_packed.glb

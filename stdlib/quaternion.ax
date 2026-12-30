@@ -1,0 +1,43 @@
+// Right-handed rotations in radians, stored as (x, y, z, w) with w the real part.
+module quaternion
+
+func qidentity() quat { return quat(0, 0, 0, 1) }
+func qconj(q quat) quat { return quat(-q.xyz, q.w) }
+
+// Scale before taking the norm so a long finite quaternion cannot overflow.
+func qunit(q quat) quat {
+    m := max(max(abs(q.x), abs(q.y)), max(abs(q.z), abs(q.w)))
+    v := q/select(m > 0, m, 1)
+    return select(m > 0, v/sqrt(max(dot(v, v), 1)), qidentity())
+}
+
+func qaxis(axis vec3, radians float) quat {
+    m := max(abs(axis.x), max(abs(axis.y), abs(axis.z)))
+    v := axis/select(m > 0, m, 1)
+    n := v/sqrt(max(dot(v, v), 1))
+    return select(m > 0, quat(n*sin(0.5*radians), cos(0.5*radians)), qidentity())
+}
+
+// Hamilton product. For rotations, apply b first and then a.
+func qmul(a, b quat) quat {
+    return quat(a.w*b.xyz + b.w*a.xyz + cross(a.xyz, b.xyz), a.w*b.w - dot(a.xyz, b.xyz))
+}
+
+func qrotate(q quat, v vec3) vec3 {
+    r := qunit(q)
+    t := 2*cross(r.xyz, v)
+    return v + r.w*t + cross(r.xyz, t)
+}
+
+// Flip the second representative to interpolate along the short arc.
+func qslerp(from, to quat, t float) quat {
+    a := qunit(from)
+    b := qunit(to)
+    d := dot(a, b)
+    c := select(d < 0, -b, b)
+    h := min(abs(d), 1)
+    s := sqrt(max(1 - h*h, 0))
+    angle := atan2(s, h)
+    arc := a*sin((1 - t)*angle) + c*sin(t*angle)
+    return qunit(select(h > 0.9995, mix(a, c, t), arc))
+}

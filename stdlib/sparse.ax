@@ -1,0 +1,41 @@
+// Sparse products and weighted Jacobi updates, one work item per stored entry or solution row.
+module sparse
+
+// Each entry is (zero-based row, zero-based column, coefficient).
+// Reduce with gather product = onto(terms, rows) over NUMBER_OF_ROWS.
+kernel spmv(i uint, entries Buffer<vec3>, x Buffer<float>, terms Buffer<float>, rows Buffer<float>) {
+    e := entries[i]
+    terms[i] = e.z*x[e.y]
+    rows[i] = e.x
+}
+
+// One matrix, three simultaneous right-hand sides.
+kernel spmv3(i uint, entries Buffer<vec3>, x Buffer<vec3>, terms Buffer<vec3>, rows Buffer<float>) {
+    e := entries[i]
+    terms[i] = e.z*x[e.y]
+    rows[i] = e.x
+}
+
+// Sum these by row as well. Multiple contributions to one diagonal are legal.
+kernel spdiag(i uint, entries Buffer<vec3>, diagonal Buffer<float>) {
+    e := entries[i]
+    diagonal[i] = select(e.x == e.y, e.z, 0)
+}
+
+// Solve A*x = rhs, one step per tick. A zero diagonal leaves x unchanged
+// and clears ok, even if the corresponding residual happens to be zero.
+kernel spjacobi(i uint, x Buffer<float>, ax Buffer<float>, rhs Buffer<float>, diag Buffer<float>, omega [1]float, next Buffer<float>, residual Buffer<float>, ok Buffer<float>) {
+    r := rhs[i] - ax[i]
+    d := diag[i]
+    next[i] = select(d != 0, x[i] + omega[0]*r/select(d != 0, d, 1), x[i])
+    residual[i] = abs(r)
+    ok[i] = select(d != 0, 1, 0)
+}
+
+kernel spjacobi3(i uint, x Buffer<vec3>, ax Buffer<vec3>, rhs Buffer<vec3>, diag Buffer<float>, omega [1]float, next Buffer<vec3>, residual Buffer<float>, ok Buffer<float>) {
+    r := rhs[i] - ax[i]
+    d := diag[i]
+    next[i] = select(d != 0, x[i] + omega[0]*r/select(d != 0, d, 1), x[i])
+    residual[i] = length(r)
+    ok[i] = select(d != 0, 1, 0)
+}

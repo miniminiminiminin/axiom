@@ -1,0 +1,78 @@
+// A closed impeller out of drawn blades: each is a sheet that winds from the eye to the rim as two curves tell it, and the solid takes how far that sheet is for a number like
+// any other. So the blades get their thickness, a round nose and a mason's hollow where they meet the hub, as nothing that is only drawn could. y is up, the axis.
+module impeller
+use shapes, bends
+
+dial blades = 9 in 3..17 // a whole number
+dial wide = 130 in 30..900 // mm across the rim
+dial thick = 2.6 in 0.6..20 // mm a blade is at its foot
+dial hollow = 5 in 0..30 // mm, the radius where a blade meets the hub
+dial lean = 1.15 in 0..2.4 // radians a blade falls behind on its way out
+dial opened = 1 in 0..1 // how much of the shroud is cut away to look in
+
+func rim() float { return wide*0.5 }
+// The way of the water: from the eye down and outwards, along the hub and along the shroud.
+func alonghub(t float) vec2 { return vec2(rim()*mix(0.20, 1, pow(t, 1.35)), rim()*(0.10 + 0.72*pow(1 - t, 1.9))) }
+func alongshroud(t float) vec2 { return vec2(rim()*mix(0.56, 1, pow(t, 1.7)), rim()*(0.27 + 0.60*pow(1 - t, 2.4))) }
+// Blade k: u from the eye to the rim, v from the hub to the shroud. It is swept back, more at its tip than at its foot.
+func vane(k, u, v float) vec3 {
+    t := mix(0.10, 0.985, u)
+    at := mix(alonghub(t), alongshroud(t), mix(-0.12, 1.06, v))
+    a := 6.2831853*k/blades - lean*(t*t*0.55 + t*0.45) - 0.16*(v - 0.5)*(1 - t)
+    return vec3(at.x*cos(a), at.y, at.x*sin(a))
+}
+mesh vanes = sheet(vane, 56, 14, each blades)
+
+// Between two of the profile's places a straight wall is near enough; what lies below the hub's line is hub.
+func hub(p vec3) float {
+    r := length(p.xz)
+    t := pow(saturate((r/rim() - 0.20)/0.80), 0.74074)
+    line := rim()*(0.10 + 0.72*pow(max(1 - t, 0), 1.9))
+    // Upright walls make a height count too much: it is taken back by how steep the line is there.
+    steep := sqrt(1 + 2.6*(1 - t)*(1 - t))
+    top := (p.y - line)/steep
+    nose := length(vec2(r, max(p.y - rim()*0.80, 0))) - rim()*0.205
+    d := max(max(top, r - rim()), 0 - p.y)
+    return melted(d, max(nose, 0 - p.y), rim()*0.05)
+}
+// Centre the wall half a thickness outside the passage, normal to the profile.
+// At the eye the tangent is vertical, so a height offset would leave no wall there.
+func shroudline(t float) vec2 {
+    normal_ := normalize(vec2(1.44*pow(1 - t, 1.4), 0.748*pow(t, 0.7)))
+    return alongshroud(t) + normal_*(thick*0.5)
+}
+func shroud(p vec3) float {
+    r := length(p.xz)
+    q := vec2(r, p.y)
+    a := shroudline(0)
+    nearest := 9999999
+    for i := 0; i < 12; i++ {
+        b := shroudline((i + 1)/12)
+        ab := b - a
+        v := q - a
+        off := v - ab*saturate(dot(v, ab)/max(dot(ab, ab), 0.000001))
+        nearest = min(nearest, dot(off, off))
+        a = b
+    }
+    d := max(sqrt(nearest) - thick*0.5, r - rim())
+    eye := max(abs(r - rim()*0.565) - thick*0.55, abs(p.y - rim()*0.93) - rim()*0.075)
+    d = min(d, eye)
+    return max(max(d, rim()*0.55 - r), p.z*0.82 + p.x*0.57 - rim()*(1 - opened))
+}
+// `vanes` is how far the nearest of the drawn blades is.
+func body_on(p vec3, vanes float) float {
+    r := length(p.xz)/rim()
+    blade := vanes - thick*0.5*mix(1, 0.55, saturate((r - 0.2)/0.8))
+    blade = max(blade, r*rim() - rim())
+    d := filleted(hub(p), blade, hollow)
+    d = min(d, filleted(shroud(p), blade, hollow*0.4))
+    // Bored for its shaft, with a key.
+    bore := min(length(p.xz) - rim()*0.115, max(abs(p.x) - rim()*0.030, abs(p.z - rim()*0.115) - rim()*0.035))
+    d = cutout(d, bore, rim()*0.012)
+    return max(d, 0 - p.y)*0.7
+}
+// For who draws no blades beside it: the hub and the shroud alone.
+func body(p vec3) float { return body_on(p, 9999) }
+// 0 what was turned on a lathe, 1 blades.
+func body_part(p vec3) float { return select(min(hub(p), shroud(p)) > thick*0.06, 1, 0) }
+mesh result = solid(body, -wide*0.53, -wide*0.02, -wide*0.53, wide*0.53, wide*0.53, wide*0.53)
