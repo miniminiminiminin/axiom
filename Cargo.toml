@@ -18,7 +18,7 @@ repository = "https://github.com/miniminiminiminin/axiom"
 ax-lang = { path = "crates/ax-lang" }
 ax-space = { path = "crates/ax-space" }
 ax-geom = { path = "crates/ax-geom" }
-glam = "0.29.3"
+glam = "0.34.4"
 rayon = "1"
 
 [profile.release]
